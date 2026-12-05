@@ -126,6 +126,7 @@ static struct {
     int32_t cur_y;
     cm_edge_t return_edge;
     bool swap_cmd_ctrl;
+    ULONGLONG enter_tick_ms;
 } g_client;
 
 bool cm_platform_init(void) {
@@ -175,25 +176,26 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
                 switch ((cm_edge_t)evt->code) {
                     case CM_EDGE_RIGHT:
                         g_client.return_edge = CM_EDGE_LEFT;
-                        g_client.cur_x = 2;
+                        g_client.cur_x = 10;
                         g_client.cur_y = norm_to_px(evt->y, g_client.screen_h);
                         break;
                     case CM_EDGE_LEFT:
                         g_client.return_edge = CM_EDGE_RIGHT;
-                        g_client.cur_x = g_client.screen_w - 3;
+                        g_client.cur_x = g_client.screen_w - 11;
                         g_client.cur_y = norm_to_px(evt->y, g_client.screen_h);
                         break;
                     case CM_EDGE_BOTTOM:
                         g_client.return_edge = CM_EDGE_TOP;
                         g_client.cur_x = norm_to_px(evt->y, g_client.screen_w);
-                        g_client.cur_y = 2;
+                        g_client.cur_y = 10;
                         break;
                     case CM_EDGE_TOP:
                         g_client.return_edge = CM_EDGE_BOTTOM;
                         g_client.cur_x = norm_to_px(evt->y, g_client.screen_w);
-                        g_client.cur_y = g_client.screen_h - 3;
+                        g_client.cur_y = g_client.screen_h - 11;
                         break;
                 }
+                g_client.enter_tick_ms = GetTickCount64();
                 win_move_abs(g_client.cur_x, g_client.cur_y);
             }
             break;
@@ -204,18 +206,20 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
 
             bool leave = false;
             int32_t norm = 0;
-            if (g_client.return_edge == CM_EDGE_LEFT && g_client.cur_x < 0) {
-                leave = true;
-                norm = px_to_norm(g_client.cur_y, g_client.screen_h);
-            } else if (g_client.return_edge == CM_EDGE_RIGHT && g_client.cur_x >= g_client.screen_w) {
-                leave = true;
-                norm = px_to_norm(g_client.cur_y, g_client.screen_h);
-            } else if (g_client.return_edge == CM_EDGE_TOP && g_client.cur_y < 0) {
-                leave = true;
-                norm = px_to_norm(g_client.cur_x, g_client.screen_w);
-            } else if (g_client.return_edge == CM_EDGE_BOTTOM && g_client.cur_y >= g_client.screen_h) {
-                leave = true;
-                norm = px_to_norm(g_client.cur_x, g_client.screen_w);
+            if (GetTickCount64() - g_client.enter_tick_ms >= 250) {
+                if (g_client.return_edge == CM_EDGE_LEFT && g_client.cur_x < 0) {
+                    leave = true;
+                    norm = px_to_norm(g_client.cur_y, g_client.screen_h);
+                } else if (g_client.return_edge == CM_EDGE_RIGHT && g_client.cur_x >= g_client.screen_w) {
+                    leave = true;
+                    norm = px_to_norm(g_client.cur_y, g_client.screen_h);
+                } else if (g_client.return_edge == CM_EDGE_TOP && g_client.cur_y < 0) {
+                    leave = true;
+                    norm = px_to_norm(g_client.cur_x, g_client.screen_w);
+                } else if (g_client.return_edge == CM_EDGE_BOTTOM && g_client.cur_y >= g_client.screen_h) {
+                    leave = true;
+                    norm = px_to_norm(g_client.cur_x, g_client.screen_w);
+                }
             }
 
             g_client.cur_x = clamp_i32(g_client.cur_x, 0, g_client.screen_w - 1);

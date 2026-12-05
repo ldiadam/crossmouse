@@ -100,6 +100,7 @@ static struct {
     bool btn_right;
     bool btn_middle;
     CGEventFlags mod_flags;
+    double enter_time;
 } g_client;
 
 static void mac_request_permissions(void) {
@@ -212,25 +213,26 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
                 switch ((cm_edge_t)evt->code) {
                     case CM_EDGE_RIGHT:
                         g_client.return_edge = CM_EDGE_LEFT;
-                        g_client.cur_x = 2;
+                        g_client.cur_x = 10;
                         g_client.cur_y = norm_to_px(evt->y, g_client.screen_h);
                         break;
                     case CM_EDGE_LEFT:
                         g_client.return_edge = CM_EDGE_RIGHT;
-                        g_client.cur_x = g_client.screen_w - 3;
+                        g_client.cur_x = g_client.screen_w - 11;
                         g_client.cur_y = norm_to_px(evt->y, g_client.screen_h);
                         break;
                     case CM_EDGE_BOTTOM:
                         g_client.return_edge = CM_EDGE_TOP;
                         g_client.cur_x = norm_to_px(evt->y, g_client.screen_w);
-                        g_client.cur_y = 2;
+                        g_client.cur_y = 10;
                         break;
                     case CM_EDGE_TOP:
                         g_client.return_edge = CM_EDGE_BOTTOM;
                         g_client.cur_x = norm_to_px(evt->y, g_client.screen_w);
-                        g_client.cur_y = g_client.screen_h - 3;
+                        g_client.cur_y = g_client.screen_h - 11;
                         break;
                 }
+                g_client.enter_time = CFAbsoluteTimeGetCurrent();
                 CGWarpMouseCursorPosition(CGPointMake((CGFloat)g_client.cur_x, (CGFloat)g_client.cur_y));
                 mac_post_mouse_move(g_client.cur_x, g_client.cur_y);
             }
@@ -242,18 +244,20 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
 
             bool leave = false;
             int32_t norm = 0;
-            if (g_client.return_edge == CM_EDGE_LEFT && g_client.cur_x < 0) {
-                leave = true;
-                norm = px_to_norm(g_client.cur_y, g_client.screen_h);
-            } else if (g_client.return_edge == CM_EDGE_RIGHT && g_client.cur_x >= g_client.screen_w) {
-                leave = true;
-                norm = px_to_norm(g_client.cur_y, g_client.screen_h);
-            } else if (g_client.return_edge == CM_EDGE_TOP && g_client.cur_y < 0) {
-                leave = true;
-                norm = px_to_norm(g_client.cur_x, g_client.screen_w);
-            } else if (g_client.return_edge == CM_EDGE_BOTTOM && g_client.cur_y >= g_client.screen_h) {
-                leave = true;
-                norm = px_to_norm(g_client.cur_x, g_client.screen_w);
+            if (CFAbsoluteTimeGetCurrent() - g_client.enter_time >= 0.25) {
+                if (g_client.return_edge == CM_EDGE_LEFT && g_client.cur_x < 0) {
+                    leave = true;
+                    norm = px_to_norm(g_client.cur_y, g_client.screen_h);
+                } else if (g_client.return_edge == CM_EDGE_RIGHT && g_client.cur_x >= g_client.screen_w) {
+                    leave = true;
+                    norm = px_to_norm(g_client.cur_y, g_client.screen_h);
+                } else if (g_client.return_edge == CM_EDGE_TOP && g_client.cur_y < 0) {
+                    leave = true;
+                    norm = px_to_norm(g_client.cur_x, g_client.screen_w);
+                } else if (g_client.return_edge == CM_EDGE_BOTTOM && g_client.cur_y >= g_client.screen_h) {
+                    leave = true;
+                    norm = px_to_norm(g_client.cur_x, g_client.screen_w);
+                }
             }
 
             g_client.cur_x = clamp_i32(g_client.cur_x, 0, g_client.screen_w - 1);
@@ -357,6 +361,7 @@ static struct {
     cm_edge_t edge;
     bool swap_cmd_ctrl;
     atomic_bool focused_on_client;
+    atomic_int skip_warp_moves;
     int screen_w;
     int screen_h;
     CFMachPortRef tap;
@@ -411,6 +416,7 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
             int32_t norm = 0;
             if (master_hit_edge(pt, &norm)) {
                 atomic_store(&g_master.focused_on_client, true);
+                atomic_store(&g_master.skip_warp_moves, 1);
                 CGAssociateMouseAndMouseCursorPosition(false);
                 CGWarpMouseCursorPosition(CGPointMake(g_master.screen_w / 2.0, g_master.screen_h / 2.0));
                 cm_event_t evt = {
@@ -436,6 +442,12 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
         case kCGEventOtherMouseDragged: {
             int32_t dx = (int32_t)CGEventGetIntegerValueField(event, kCGMouseEventDeltaX);
             int32_t dy = (int32_t)CGEventGetIntegerValueField(event, kCGMouseEventDeltaY);
+            if (atomic_load(&g_master.skip_warp_moves) > 0 &&
+                (dx > 100 || dx < -100 || dy > 100 || dy < -100)) {
+                atomic_fetch_sub(&g_master.skip_warp_moves, 1);
+                return NULL;
+            }
+            atomic_store(&g_master.skip_warp_moves, 0);
             if (dx != 0 || dy != 0) {
                 cm_event_t evt = { .type = CM_EVT_MOUSE_MOVE, .x = dx, .y = dy };
                 cm_send_event(g_master.sock, &evt);
