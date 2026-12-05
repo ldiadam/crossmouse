@@ -14,11 +14,15 @@ Produces `crossmouse.exe`.
 
 ### macOS (`clang` + `make`)
 ```bash
-make
+make        # CLI binary: crossmouse
+make app    # macOS app bundle: CrossMouse.app
 ```
-Produces `crossmouse`.
+Produces `crossmouse` (and `CrossMouse.app` with `make app`).
 
-> **macOS Permission Note:** Grant **Accessibility** and **Input Monitoring** permissions to your terminal (or `crossmouse` binary) in **System Settings → Privacy & Security** so macOS allows capturing/injecting input.
+> **macOS Permission Note:** Grant **Accessibility** and **Input Monitoring** permissions to `CrossMouse.app` (or your terminal app) in **System Settings → Privacy & Security** so macOS allows capturing/injecting input. When using `CrossMouse.app`, you can launch it with:
+> ```bash
+> open -a ./CrossMouse.app --args --master --edge right --secret mypass
+> ```
 
 ## Usage
 

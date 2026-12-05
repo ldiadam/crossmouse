@@ -542,6 +542,23 @@ static void *master_recv_thread(void *arg) {
     return NULL;
 }
 
+static void mac_request_permissions(void) {
+    if (!AXIsProcessTrusted()) {
+        const void *keys[] = { kAXTrustedCheckOptionPrompt };
+        const void *vals[] = { kCFBooleanTrue };
+        CFDictionaryRef opts = CFDictionaryCreate(
+            kCFAllocatorDefault, keys, vals, 1,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        if (opts) {
+            AXIsProcessTrustedWithOptions(opts);
+            CFRelease(opts);
+        }
+    }
+    if (!CGPreflightListenEventAccess()) {
+        CGRequestListenEventAccess();
+    }
+}
+
 void cm_platform_run_master(cm_socket_t sock, cm_edge_t edge, bool swap_cmd_ctrl) {
     g_master.sock = sock;
     g_master.edge = edge;
@@ -549,6 +566,8 @@ void cm_platform_run_master(cm_socket_t sock, cm_edge_t edge, bool swap_cmd_ctrl
     atomic_store(&g_master.focused_on_client, false);
     cm_platform_get_screen_size(&g_master.screen_w, &g_master.screen_h);
     g_master.run_loop = CFRunLoopGetCurrent();
+
+    mac_request_permissions();
 
     CGEventMask mask =
         CGEventMaskBit(kCGEventMouseMoved) |
@@ -565,6 +584,11 @@ void cm_platform_run_master(cm_socket_t sock, cm_edge_t edge, bool swap_cmd_ctrl
     g_master.tap = CGEventTapCreate(
         kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
         mask, mac_event_tap_cb, NULL);
+    if (!g_master.tap) {
+        g_master.tap = CGEventTapCreate(
+            kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
+            mask, mac_event_tap_cb, NULL);
+    }
 
     if (!g_master.tap) {
         fprintf(stderr,

@@ -64,10 +64,17 @@ static bool parse_args(int argc, char **argv, cm_config_t *cfg) {
             cfg->test_ping = true;
         } else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
             return false;
+        } else if (strncmp(argv[i], "-psn_", 5) == 0) {
+            continue;
         } else {
             fprintf(stderr, "Unknown or incomplete option: %s\n", argv[i]);
             return false;
         }
+    }
+
+    if (cfg->role == ROLE_NONE && argc > 0 && argv[0] &&
+        strstr(argv[0], ".app/Contents/MacOS/") != NULL) {
+        cfg->role = ROLE_MASTER;
     }
 
     return cfg->role != ROLE_NONE;

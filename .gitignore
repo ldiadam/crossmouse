@@ -1,6 +1,7 @@
 # Build outputs
 crossmouse
 crossmouse.exe
+CrossMouse.app/
 *.o
 *.obj
 *.log
