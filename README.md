@@ -1,12 +1,48 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<p align="center">
+  <img src="assets/icon.svg" width="84" height="84" alt="CrossMouse icon">
+</p>
 
-# crossmouse
+<h1 align="center">CrossMouse</h1>
 
-Lightweight C11 keyboard & mouse sharer across **Windows** and **macOS** over a local network. Either machine can act as **Master** or **Client**.
+<p align="center">
+  Lightweight C11 keyboard &amp; mouse sharer across <strong>Windows</strong> and <strong>macOS</strong> over your local network.<br>
+  Zero external dependencies • Native UI • Auto-discovery • Clipboard sync
+</p>
 
-## Build
+---
 
-### Windows (MinGW `gcc` + `make`)
+## Features
+
+- **Symmetric Master / Client:** Use either your **Mac** or **Windows PC** as the Master (the machine with the physical keyboard & mouse).
+- **Native Lightweight UI:** Clean status & settings window with System Tray (Windows) and Menu Bar (macOS) integration, plus live logs.
+- **LAN Auto-Discovery:** Client automatically finds the Master on your local network via UDP broadcast—or enter a **Master IP** manually if your router/VPN blocks broadcasts.
+- **Clipboard Sync:** Plain UTF-8 text syncs automatically whenever your cursor crosses between screens.
+- **Cross-OS Key Mapping:** Optional **Swap Ctrl ↔ Cmd** and automatic stuck-modifier release on screen switch.
+- **Low-Latency Wi-Fi QoS:** Sets `TCP_NODELAY` and `IP_TOS` priority so mouse movement stays smooth even under heavy Wi-Fi traffic.
+- **Auto-Reconnect & Panic Hotkey:** Client reconnects automatically; press `Ctrl + Alt + Shift + Esc` (Windows) or `Ctrl + Option + Shift + Esc` (macOS) on Master to force focus back anytime.
+
+---
+
+## Download & Run (No Coding Required)
+
+Download the latest release from [**Releases**](https://github.com/ldiadam/crossmouse/releases):
+
+- **Windows:** Download `crossmouse-windows-x64.exe` and double-click it.
+  - *If SmartScreen appears:* click **More info → Run anyway**.
+- **macOS:** Download `CrossMouse-macOS.dmg`, drag **CrossMouse.app** to **Applications**, and open it.
+  - *First launch (unsigned app):* Right-click **CrossMouse.app → Open** (or **System Settings → Privacy & Security → Open Anyway**).
+  - *Permissions:* Enable **CrossMouse.app** under **System Settings → Privacy & Security → Accessibility** and **Input Monitoring** (when acting as Master).
+
+### Quick Setup
+1. On the computer with your physical keyboard & mouse, select **Master** and pick the **Screen Edge** where the other computer sits (e.g., `Right`).
+2. On the second computer, select **Client** (leave **Master IP** as `auto`, or enter the Master's LAN IP shown in its status bar) and check **Swap Ctrl ↔ Cmd** if desired.
+3. Move your cursor past the chosen screen edge to control the other machine!
+
+---
+
+## Build from Source
+
+### Windows (MinGW `gcc` + `windres` + `make`)
 ```powershell
 make
 ```
@@ -14,37 +50,40 @@ Produces `crossmouse.exe`.
 
 ### macOS (`clang` + `make`)
 ```bash
-make        # CLI binary: crossmouse
-make app    # macOS app bundle: CrossMouse.app
+make       # CLI binary: ./crossmouse
+make app   # macOS bundle: CrossMouse.app
 ```
-Produces `crossmouse` (and `CrossMouse.app` with `make app`).
 
-> **macOS Permission Note:** Grant **Accessibility** and **Input Monitoring** permissions to `CrossMouse.app` (or your terminal app) in **System Settings → Privacy & Security** so macOS allows capturing/injecting input. Double-clicking `CrossMouse.app` launches the menu bar icon (`CM`) in the top-right.
+---
 
-## Usage
+## CLI Mode (Optional)
 
-### GUI Mode (Tray / Menu Bar)
-Double-click `crossmouse.exe` (Windows System Tray) or `CrossMouse.app` (macOS Menu Bar `CM` icon) to switch between **Master** / **Client**, pick the screen edge, and toggle **Swap Ctrl ↔ Cmd** without using the terminal.
+If you prefer running from a terminal without the GUI window:
 
-### CLI Mode
-On the machine with your physical keyboard & mouse (**Master**):
+**Master:**
 ```bash
 ./crossmouse --master --edge right --secret mypass
 ```
 
-On the second machine (**Client**):
+**Client:**
 ```bash
 ./crossmouse --client --swap-cmd-ctrl
 # Or specify the Master IP explicitly:
-./crossmouse --client <MASTER_LAN_IP> --secret mypass --swap-cmd-ctrl
+./crossmouse --client 192.168.1.189 --secret mypass --swap-cmd-ctrl
 ```
 
-### Options
-- `--master` — Listen for a client and capture local input when cursor hits `--edge`.
-- `--client [ip|auto]` — Connect to the master (auto-discovers on LAN if omitted or `auto`).
-- `--edge left|right|top|bottom` — Screen edge on Master that transitions to Client (default: `right`).
-- `--port <port>` — TCP/UDP port (default: `24800`).
-- `--secret <psk>` — Pre-shared key for LAN authentication (default: `crossmouse`).
-- `--swap-cmd-ctrl` — Swap `Ctrl` and `Cmd/Win` modifiers between Windows and macOS.
-- **Clipboard Sync:** Plain UTF-8 text clipboard syncs automatically when focus crosses between Master and Client.
-- **Panic hotkey (Master):** Press `Ctrl + Alt + Shift + Esc` (`Ctrl + Option + Shift + Esc` on Mac) to force-release focus back to Master.
+### CLI Options
+| Flag | Description |
+| :--- | :--- |
+| `--master` | Listen for a client and capture local input at `--edge`. |
+| `--client [ip\|auto]` | Connect to Master (auto-discovers on LAN if omitted or `auto`). |
+| `--edge left\|right\|top\|bottom` | Screen edge on Master that switches to Client (default: `right`). |
+| `--port <port>` | TCP/UDP port (default: `24800`). |
+| `--secret <psk>` | Pre-shared key for LAN authentication (default: `crossmouse`). |
+| `--swap-cmd-ctrl` | Swap `Ctrl` and `Cmd/Win` modifiers between macOS and Windows. |
+| `--test-ping` | Run a quick handshake + heartbeat loopback test and exit. |
+| `-h`, `--help` | Show CLI usage help. |
+
+### Config & Logs
+- **Saved Settings:** `~/.crossmouse.conf` (macOS) or `%APPDATA%\crossmouse.conf` (Windows)
+- **GUI Logs:** `/tmp/crossmouse.log` (macOS) or `%TEMP%\crossmouse.log` (Windows)
