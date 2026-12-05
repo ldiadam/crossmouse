@@ -1,19 +1,20 @@
 CC := gcc
 CFLAGS := -std=c11 -O2 -Wall -Wextra -Werror
 
-SRCS := src/main.c src/net.c
+SRCS := src/main.c src/app.c src/net.c
 
 ifeq ($(OS),Windows_NT)
     TARGET := crossmouse.exe
-    SRCS += src/platform_win.c
-    LDFLAGS := -lws2_32 -luser32
+    SRCS += src/platform_win.c src/ui_win.c
+    LDFLAGS := -lws2_32 -luser32 -lshell32
 else
     UNAME_S := $(shell uname -s)
     TARGET := crossmouse
     ifeq ($(UNAME_S),Darwin)
         CC := clang
-        SRCS += src/platform_mac.c
-        LDFLAGS := -framework ApplicationServices -lpthread
+        CFLAGS += -fobjc-arc
+        SRCS += src/platform_mac.c src/ui_mac.m
+        LDFLAGS := -framework ApplicationServices -framework Cocoa -lpthread
     endif
 endif
 

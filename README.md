@@ -19,13 +19,14 @@ make app    # macOS app bundle: CrossMouse.app
 ```
 Produces `crossmouse` (and `CrossMouse.app` with `make app`).
 
-> **macOS Permission Note:** Grant **Accessibility** and **Input Monitoring** permissions to `CrossMouse.app` (or your terminal app) in **System Settings → Privacy & Security** so macOS allows capturing/injecting input. When using `CrossMouse.app`, you can launch it with:
-> ```bash
-> open -a ./CrossMouse.app --args --master --edge right --secret mypass
-> ```
+> **macOS Permission Note:** Grant **Accessibility** and **Input Monitoring** permissions to `CrossMouse.app` (or your terminal app) in **System Settings → Privacy & Security** so macOS allows capturing/injecting input. Double-clicking `CrossMouse.app` launches the menu bar icon (`CM`) in the top-right.
 
 ## Usage
 
+### GUI Mode (Tray / Menu Bar)
+Double-click `crossmouse.exe` (Windows System Tray) or `CrossMouse.app` (macOS Menu Bar `CM` icon) to switch between **Master** / **Client**, pick the screen edge, and toggle **Swap Ctrl ↔ Cmd** without using the terminal.
+
+### CLI Mode
 On the machine with your physical keyboard & mouse (**Master**):
 ```bash
 ./crossmouse --master --edge right --secret mypass

@@ -793,7 +793,15 @@ void cm_platform_run_master(cm_socket_t sock, cm_edge_t edge, bool swap_cmd_ctrl
     CFRelease(source);
     CFRelease(g_master.tap);
     g_master.tap = NULL;
+    g_master.run_loop = NULL;
     pthread_join(recv_tid, NULL);
+}
+
+void cm_platform_stop_master(void) {
+    CFRunLoopRef rl = g_master.run_loop;
+    if (rl) {
+        CFRunLoopStop(rl);
+    }
 }
 
 #endif /* __APPLE__ */

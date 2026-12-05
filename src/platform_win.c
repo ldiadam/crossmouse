@@ -665,9 +665,17 @@ void cm_platform_run_master(cm_socket_t sock, cm_edge_t edge, bool swap_cmd_ctrl
 
     UnhookWindowsHookEx(g_master.mouse_hook);
     UnhookWindowsHookEx(g_master.kbd_hook);
+    g_master.main_thread_id = 0;
     if (recv_thread) {
         WaitForSingleObject(recv_thread, 1000);
         CloseHandle(recv_thread);
+    }
+}
+
+void cm_platform_stop_master(void) {
+    DWORD tid = g_master.main_thread_id;
+    if (tid != 0) {
+        PostThreadMessageW(tid, WM_QUIT, 0, 0);
     }
 }
 

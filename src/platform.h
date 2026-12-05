@@ -16,5 +16,6 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt);
 
 /* Master mode: capture local input, handle edge switching, block until disconnect. */
 void cm_platform_run_master(cm_socket_t sock, cm_edge_t edge, bool swap_cmd_ctrl);
+void cm_platform_stop_master(void);
 
 #endif /* CROSSMOUSE_PLATFORM_H */
