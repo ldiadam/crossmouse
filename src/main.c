@@ -44,7 +44,7 @@ static bool parse_args(int argc, char **argv, cm_config_t *cfg) {
     memset(cfg, 0, sizeof(*cfg));
     cfg->port = CM_DEFAULT_PORT;
     cfg->edge = CM_EDGE_RIGHT;
-    cfg->secret = "corssmouse";
+    cfg->secret = "crossmouse";
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--master") == 0) {
@@ -182,7 +182,7 @@ int main(int argc, char **argv) {
 
     int w = 0, h = 0;
     cm_platform_get_screen_size(&w, &h);
-    printf("[corssmouse] Screen: %dx%d | Role: %s\n",
+    printf("[crossmouse] Screen: %dx%d | Role: %s\n",
            w, h, cfg.role == ROLE_MASTER ? "master" : "client");
 
     int rc = (cfg.role == ROLE_MASTER) ? run_master(&cfg) : run_client(&cfg);

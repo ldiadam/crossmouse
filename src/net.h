@@ -1,5 +1,5 @@
-#ifndef CORSSMOUSE_NET_H
-#define CORSSMOUSE_NET_H
+#ifndef CROSSMOUSE_NET_H
+#define CROSSMOUSE_NET_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -35,4 +35,4 @@ bool cm_handshake_client(cm_socket_t sock, const char *secret);
 
 void cm_sleep_ms(uint32_t ms);
 
-#endif /* CORSSMOUSE_NET_H */
+#endif /* CROSSMOUSE_NET_H */

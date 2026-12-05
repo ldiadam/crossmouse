@@ -1,5 +1,5 @@
-#ifndef CORSSMOUSE_PLATFORM_H
-#define CORSSMOUSE_PLATFORM_H
+#ifndef CROSSMOUSE_PLATFORM_H
+#define CROSSMOUSE_PLATFORM_H
 
 #include <stdbool.h>
 #include "net.h"
@@ -17,4 +17,4 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt);
 /* Master mode: capture local input, handle edge switching, block until disconnect. */
 void cm_platform_run_master(cm_socket_t sock, cm_edge_t edge, bool swap_cmd_ctrl);
 
-#endif /* CORSSMOUSE_PLATFORM_H */
+#endif /* CROSSMOUSE_PLATFORM_H */

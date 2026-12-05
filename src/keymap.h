@@ -1,5 +1,5 @@
-#ifndef CORSSMOUSE_KEYMAP_H
-#define CORSSMOUSE_KEYMAP_H
+#ifndef CROSSMOUSE_KEYMAP_H
+#define CROSSMOUSE_KEYMAP_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -81,4 +81,4 @@ static inline uint16_t cm_key_apply_swap(uint16_t code, bool swap_cmd_ctrl) {
     }
 }
 
-#endif /* CORSSMOUSE_KEYMAP_H */
+#endif /* CROSSMOUSE_KEYMAP_H */

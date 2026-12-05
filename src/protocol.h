@@ -1,5 +1,5 @@
-#ifndef CORSSMOUSE_PROTOCOL_H
-#define CORSSMOUSE_PROTOCOL_H
+#ifndef CROSSMOUSE_PROTOCOL_H
+#define CROSSMOUSE_PROTOCOL_H
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -79,4 +79,4 @@ static inline void cm_event_decode(const uint8_t in[CM_PACKET_SIZE], cm_event_t 
     evt->y = (int32_t)uy;
 }
 
-#endif /* CORSSMOUSE_PROTOCOL_H */
+#endif /* CROSSMOUSE_PROTOCOL_H */
