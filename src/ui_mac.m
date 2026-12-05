@@ -1,87 +1,27 @@
 #ifdef __APPLE__
 
 #import <Cocoa/Cocoa.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include "ui.h"
 
-@interface CMAppDelegate : NSObject <NSApplicationDelegate>
+@interface CMAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate>
 @property (strong, nonatomic) NSStatusItem *statusItem;
 @property (strong, nonatomic) NSMenuItem *statusMenuItem;
-@property (strong, nonatomic) NSMenuItem *masterItem;
-@property (strong, nonatomic) NSMenuItem *clientItem;
-@property (strong, nonatomic) NSMenuItem *edgeLeftItem;
-@property (strong, nonatomic) NSMenuItem *edgeRightItem;
-@property (strong, nonatomic) NSMenuItem *edgeTopItem;
-@property (strong, nonatomic) NSMenuItem *edgeBottomItem;
-@property (strong, nonatomic) NSMenuItem *swapItem;
+@property (strong, nonatomic) NSWindow *window;
+@property (strong, nonatomic) NSTextField *statusLabel;
+@property (strong, nonatomic) NSButton *masterRadio;
+@property (strong, nonatomic) NSButton *clientRadio;
+@property (strong, nonatomic) NSPopUpButton *edgePopup;
+@property (strong, nonatomic) NSButton *swapCheckbox;
+@property (strong, nonatomic) NSTextView *logTextView;
 @property (strong, nonatomic) NSTimer *statusTimer;
+@property (assign, nonatomic) long lastLogSize;
 @end
 
 static cm_config_t g_ui_cfg;
 
 @implementation CMAppDelegate
-
-- (void)syncMenuChecks {
-    self.masterItem.state = (g_ui_cfg.role == ROLE_MASTER) ? NSControlStateValueOn : NSControlStateValueOff;
-    self.clientItem.state = (g_ui_cfg.role == ROLE_CLIENT) ? NSControlStateValueOn : NSControlStateValueOff;
-
-    self.edgeLeftItem.state   = (g_ui_cfg.edge == CM_EDGE_LEFT)   ? NSControlStateValueOn : NSControlStateValueOff;
-    self.edgeRightItem.state  = (g_ui_cfg.edge == CM_EDGE_RIGHT)  ? NSControlStateValueOn : NSControlStateValueOff;
-    self.edgeTopItem.state    = (g_ui_cfg.edge == CM_EDGE_TOP)    ? NSControlStateValueOn : NSControlStateValueOff;
-    self.edgeBottomItem.state = (g_ui_cfg.edge == CM_EDGE_BOTTOM) ? NSControlStateValueOn : NSControlStateValueOff;
-
-    self.swapItem.state = g_ui_cfg.swap_cmd_ctrl ? NSControlStateValueOn : NSControlStateValueOff;
-}
-
-- (void)restartService {
-    cm_config_save(&g_ui_cfg);
-    [self syncMenuChecks];
-    cm_app_start(&g_ui_cfg);
-    [self refreshStatus:nil];
-}
-
-- (void)refreshStatus:(NSTimer *)timer {
-    (void)timer;
-    char buf[128];
-    cm_app_get_status(buf, sizeof(buf));
-    self.statusMenuItem.title = [NSString stringWithUTF8String:buf];
-}
-
-- (void)selectMaster:(id)sender {
-    (void)sender;
-    g_ui_cfg.role = ROLE_MASTER;
-    [self restartService];
-}
-
-- (void)selectClient:(id)sender {
-    (void)sender;
-    g_ui_cfg.role = ROLE_CLIENT;
-    [self restartService];
-}
-
-- (void)selectEdge:(id)sender {
-    NSMenuItem *item = (NSMenuItem *)sender;
-    g_ui_cfg.edge = (cm_edge_t)item.tag;
-    [self restartService];
-}
-
-- (void)toggleSwap:(id)sender {
-    (void)sender;
-    g_ui_cfg.swap_cmd_ctrl = !g_ui_cfg.swap_cmd_ctrl;
-    [self restartService];
-}
-
-- (void)openPrivacy:(id)sender {
-    (void)sender;
-    NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"];
-    [[NSWorkspace sharedWorkspace] openURL:url];
-}
-
-- (void)quitApp:(id)sender {
-    (void)sender;
-    [self.statusTimer invalidate];
-    cm_app_stop();
-    [NSApp terminate:nil];
-}
 
 - (NSImage *)createMenuBarIcon {
     NSSize size = NSMakeSize(18, 18);
@@ -116,8 +56,191 @@ static cm_config_t g_ui_cfg;
     return img;
 }
 
+- (void)syncControls {
+    self.masterRadio.state = (g_ui_cfg.role == ROLE_MASTER) ? NSControlStateValueOn : NSControlStateValueOff;
+    self.clientRadio.state = (g_ui_cfg.role == ROLE_CLIENT) ? NSControlStateValueOn : NSControlStateValueOff;
+
+    NSInteger idx = 1;
+    switch (g_ui_cfg.edge) {
+        case CM_EDGE_LEFT: idx = 0; break;
+        case CM_EDGE_RIGHT: idx = 1; break;
+        case CM_EDGE_TOP: idx = 2; break;
+        case CM_EDGE_BOTTOM: idx = 3; break;
+    }
+    [self.edgePopup selectItemAtIndex:idx];
+    self.swapCheckbox.state = g_ui_cfg.swap_cmd_ctrl ? NSControlStateValueOn : NSControlStateValueOff;
+}
+
+- (void)refreshLogBox {
+    char log_path[512];
+    if (!self.logTextView || !cm_app_get_log_path(log_path, sizeof(log_path))) return;
+
+    FILE *fp = fopen(log_path, "rb");
+    if (!fp) return;
+    fseek(fp, 0, SEEK_END);
+    long sz = ftell(fp);
+    if (sz == self.lastLogSize || sz < 0) {
+        fclose(fp);
+        return;
+    }
+    self.lastLogSize = sz;
+
+    long start = (sz > 4096) ? (sz - 4096) : 0;
+    long read_len = sz - start;
+    fseek(fp, start, SEEK_SET);
+    char *raw = (char *)malloc((size_t)read_len + 1);
+    if (!raw) {
+        fclose(fp);
+        return;
+    }
+    size_t n = fread(raw, 1, (size_t)read_len, fp);
+    raw[n] = '\0';
+    fclose(fp);
+
+    NSString *str = [NSString stringWithUTF8String:raw];
+    free(raw);
+    if (str) {
+        self.logTextView.string = str;
+        [self.logTextView scrollRangeToVisible:NSMakeRange(str.length, 0)];
+    }
+}
+
+- (void)refreshStatus:(NSTimer *)timer {
+    (void)timer;
+    char buf[256];
+    cm_app_get_status(buf, sizeof(buf));
+    NSString *s = [NSString stringWithUTF8String:buf];
+    self.statusMenuItem.title = s;
+    self.statusLabel.stringValue = s;
+    [self refreshLogBox];
+}
+
+- (void)restartService {
+    cm_config_save(&g_ui_cfg);
+    [self syncControls];
+    cm_app_start(&g_ui_cfg);
+    [self refreshStatus:nil];
+}
+
+- (void)onRoleChanged:(id)sender {
+    g_ui_cfg.role = (sender == self.masterRadio) ? ROLE_MASTER : ROLE_CLIENT;
+    [self restartService];
+}
+
+- (void)onEdgeChanged:(id)sender {
+    (void)sender;
+    static const cm_edge_t edges[4] = {
+        CM_EDGE_LEFT, CM_EDGE_RIGHT, CM_EDGE_TOP, CM_EDGE_BOTTOM
+    };
+    NSInteger idx = self.edgePopup.indexOfSelectedItem;
+    if (idx >= 0 && idx < 4) {
+        g_ui_cfg.edge = edges[idx];
+        [self restartService];
+    }
+}
+
+- (void)onSwapChanged:(id)sender {
+    (void)sender;
+    g_ui_cfg.swap_cmd_ctrl = (self.swapCheckbox.state == NSControlStateValueOn);
+    [self restartService];
+}
+
+- (void)openWindow:(id)sender {
+    (void)sender;
+    [NSApp activateIgnoringOtherApps:YES];
+    [self.window makeKeyAndOrderFront:nil];
+}
+
+- (void)openPrivacy:(id)sender {
+    (void)sender;
+    NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"];
+    [[NSWorkspace sharedWorkspace] openURL:url];
+}
+
+- (void)quitApp:(id)sender {
+    (void)sender;
+    [self.statusTimer invalidate];
+    cm_app_stop();
+    [NSApp terminate:nil];
+}
+
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+    (void)sender;
+    [self quitApp:nil];
+    return YES;
+}
+
+- (void)buildWindow {
+    NSRect frame = NSMakeRect(0, 0, 404, 304);
+    NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
+    self.window = [[NSWindow alloc] initWithContentRect:frame
+                                              styleMask:style
+                                                backing:NSBackingStoreBuffered
+                                                  defer:NO];
+    self.window.title = @"CrossMouse";
+    self.window.delegate = self;
+    [self.window center];
+
+    NSView *cv = self.window.contentView;
+
+    self.statusLabel = [NSTextField labelWithString:@"Starting..."];
+    self.statusLabel.frame = NSMakeRect(16, 268, 372, 20);
+    [cv addSubview:self.statusLabel];
+
+    self.masterRadio = [NSButton radioButtonWithTitle:@"Master (Share this Mac)"
+                                               target:self
+                                               action:@selector(onRoleChanged:)];
+    self.masterRadio.frame = NSMakeRect(16, 236, 180, 22);
+    [cv addSubview:self.masterRadio];
+
+    self.clientRadio = [NSButton radioButtonWithTitle:@"Client (Auto-connect)"
+                                               target:self
+                                               action:@selector(onRoleChanged:)];
+    self.clientRadio.frame = NSMakeRect(204, 236, 184, 22);
+    [cv addSubview:self.clientRadio];
+
+    NSTextField *edgeLbl = [NSTextField labelWithString:@"Screen Edge:"];
+    edgeLbl.frame = NSMakeRect(16, 204, 84, 20);
+    [cv addSubview:edgeLbl];
+
+    self.edgePopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(102, 200, 110, 26) pullsDown:NO];
+    [self.edgePopup addItemsWithTitles:@[@"Left", @"Right", @"Top", @"Bottom"]];
+    self.edgePopup.target = self;
+    self.edgePopup.action = @selector(onEdgeChanged:);
+    [cv addSubview:self.edgePopup];
+
+    self.swapCheckbox = [NSButton checkboxWithTitle:@"Swap Ctrl <-> Cmd"
+                                             target:self
+                                             action:@selector(onSwapChanged:)];
+    self.swapCheckbox.frame = NSMakeRect(228, 203, 160, 22);
+    [cv addSubview:self.swapCheckbox];
+
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(16, 48, 372, 140)];
+    scroll.hasVerticalScroller = YES;
+    scroll.borderType = NSBezelBorder;
+
+    self.logTextView = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 356, 140)];
+    self.logTextView.editable = NO;
+    self.logTextView.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
+    scroll.documentView = self.logTextView;
+    [cv addSubview:scroll];
+
+    NSButton *privBtn = [NSButton buttonWithTitle:@"Permissions..."
+                                           target:self
+                                           action:@selector(openPrivacy:)];
+    privBtn.frame = NSMakeRect(16, 12, 114, 26);
+    [cv addSubview:privBtn];
+
+    NSButton *quitBtn = [NSButton buttonWithTitle:@"Quit"
+                                           target:self
+                                           action:@selector(quitApp:)];
+    quitBtn.frame = NSMakeRect(312, 12, 76, 26);
+    [cv addSubview:quitBtn];
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
+    self.lastLogSize = -1;
 
     self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
     self.statusItem.button.image = [self createMenuBarIcon];
@@ -130,53 +253,11 @@ static cm_config_t g_ui_cfg;
     [menu addItem:self.statusMenuItem];
     [menu addItem:[NSMenuItem separatorItem]];
 
-    self.masterItem = [[NSMenuItem alloc] initWithTitle:@"Master (Share this Mac)"
-                                                 action:@selector(selectMaster:)
-                                          keyEquivalent:@""];
-    self.masterItem.target = self;
-    [menu addItem:self.masterItem];
-
-    self.clientItem = [[NSMenuItem alloc] initWithTitle:@"Client (Control this Mac)"
-                                                 action:@selector(selectClient:)
-                                          keyEquivalent:@""];
-    self.clientItem.target = self;
-    [menu addItem:self.clientItem];
-    [menu addItem:[NSMenuItem separatorItem]];
-
-    self.edgeLeftItem = [[NSMenuItem alloc] initWithTitle:@"Edge: Left" action:@selector(selectEdge:) keyEquivalent:@""];
-    self.edgeLeftItem.tag = CM_EDGE_LEFT;
-    self.edgeLeftItem.target = self;
-    [menu addItem:self.edgeLeftItem];
-
-    self.edgeRightItem = [[NSMenuItem alloc] initWithTitle:@"Edge: Right" action:@selector(selectEdge:) keyEquivalent:@""];
-    self.edgeRightItem.tag = CM_EDGE_RIGHT;
-    self.edgeRightItem.target = self;
-    [menu addItem:self.edgeRightItem];
-
-    self.edgeTopItem = [[NSMenuItem alloc] initWithTitle:@"Edge: Top" action:@selector(selectEdge:) keyEquivalent:@""];
-    self.edgeTopItem.tag = CM_EDGE_TOP;
-    self.edgeTopItem.target = self;
-    [menu addItem:self.edgeTopItem];
-
-    self.edgeBottomItem = [[NSMenuItem alloc] initWithTitle:@"Edge: Bottom" action:@selector(selectEdge:) keyEquivalent:@""];
-    self.edgeBottomItem.tag = CM_EDGE_BOTTOM;
-    self.edgeBottomItem.target = self;
-    [menu addItem:self.edgeBottomItem];
-
-    [menu addItem:[NSMenuItem separatorItem]];
-
-    self.swapItem = [[NSMenuItem alloc] initWithTitle:@"Swap Ctrl <-> Cmd"
-                                               action:@selector(toggleSwap:)
-                                        keyEquivalent:@""];
-    self.swapItem.target = self;
-    [menu addItem:self.swapItem];
-    [menu addItem:[NSMenuItem separatorItem]];
-
-    NSMenuItem *privItem = [[NSMenuItem alloc] initWithTitle:@"Open Privacy & Security..."
-                                                      action:@selector(openPrivacy:)
+    NSMenuItem *openItem = [[NSMenuItem alloc] initWithTitle:@"Open CrossMouse"
+                                                      action:@selector(openWindow:)
                                                keyEquivalent:@""];
-    privItem.target = self;
-    [menu addItem:privItem];
+    openItem.target = self;
+    [menu addItem:openItem];
 
     NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit CrossMouse"
                                                       action:@selector(quitApp:)
@@ -186,11 +267,13 @@ static cm_config_t g_ui_cfg;
 
     self.statusItem.menu = menu;
 
-    [self syncMenuChecks];
+    [self buildWindow];
+    [self syncControls];
     cm_app_start(&g_ui_cfg);
     [self refreshStatus:nil];
+    [self openWindow:nil];
 
-    self.statusTimer = [NSTimer scheduledTimerWithTimeInterval:1.0
+    self.statusTimer = [NSTimer scheduledTimerWithTimeInterval:0.5
                                                         target:self
                                                       selector:@selector(refreshStatus:)
                                                       userInfo:nil
@@ -200,6 +283,14 @@ static cm_config_t g_ui_cfg;
 @end
 
 int cm_ui_run(cm_config_t *initial_cfg) {
+    char log_path[512];
+    if (cm_app_get_log_path(log_path, sizeof(log_path))) {
+        freopen(log_path, "w", stdout);
+        freopen(log_path, "w", stderr);
+        setvbuf(stdout, NULL, _IOLBF, 0);
+        setvbuf(stderr, NULL, _IOLBF, 0);
+    }
+
     g_ui_cfg = *initial_cfg;
     if (g_ui_cfg.role == ROLE_NONE) {
         g_ui_cfg.role = ROLE_MASTER;

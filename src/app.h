@@ -35,5 +35,6 @@ bool cm_app_start(const cm_config_t *cfg);
 void cm_app_stop(void);
 void cm_app_get_status(char *buf, size_t len);
 bool cm_app_is_running(void);
+bool cm_app_get_log_path(char *buf, size_t len);
 
 #endif /* CROSSMOUSE_APP_H */

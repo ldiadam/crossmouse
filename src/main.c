@@ -7,6 +7,10 @@
 #include "platform.h"
 #include "ui.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 static void print_usage(const char *prog) {
     printf(
         "Usage:\n"
@@ -69,6 +73,14 @@ static bool parse_args(int argc, char **argv, cm_config_t *cfg, bool *want_help)
 }
 
 int main(int argc, char **argv) {
+#ifdef _WIN32
+    if (argc > 1 && GetStdHandle(STD_OUTPUT_HANDLE) == NULL &&
+        AttachConsole(ATTACH_PARENT_PROCESS)) {
+        freopen("CONOUT$", "w", stdout);
+        freopen("CONOUT$", "w", stderr);
+    }
+#endif
+
     cm_config_t cfg;
     bool want_help = false;
     if (!parse_args(argc, argv, &cfg, &want_help)) {

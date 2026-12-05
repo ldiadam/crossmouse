@@ -83,6 +83,20 @@ bool cm_app_is_running(void) {
     return atomic_load(&g_app.running);
 }
 
+bool cm_app_get_log_path(char *buf, size_t len) {
+    if (!buf || len == 0) return false;
+#ifdef _WIN32
+    const char *tmp = getenv("TEMP");
+    if (!tmp || !tmp[0]) tmp = getenv("TMP");
+    if (!tmp || !tmp[0]) tmp = ".";
+    snprintf(buf, len, "%s\\crossmouse.log", tmp);
+    return true;
+#else
+    snprintf(buf, len, "/tmp/crossmouse.log");
+    return true;
+#endif
+}
+
 void cm_config_defaults(cm_config_t *cfg) {
     memset(cfg, 0, sizeof(*cfg));
     cfg->role = ROLE_NONE;
