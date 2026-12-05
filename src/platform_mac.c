@@ -4,6 +4,7 @@
 #include "keymap.h"
 
 #include <ApplicationServices/ApplicationServices.h>
+#include <dlfcn.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -121,7 +122,19 @@ static void mac_request_permissions(void) {
     }
 }
 
+static void mac_enable_background_cursor_hide(void) {
+    typedef int (*cgs_default_conn_fn)(void);
+    typedef CGError (*cgs_set_prop_fn)(int, int, CFStringRef, CFTypeRef);
+    cgs_default_conn_fn get_conn = (cgs_default_conn_fn)(uintptr_t)dlsym(RTLD_DEFAULT, "_CGSDefaultConnection");
+    cgs_set_prop_fn set_prop = (cgs_set_prop_fn)(uintptr_t)dlsym(RTLD_DEFAULT, "CGSSetConnectionProperty");
+    if (get_conn && set_prop) {
+        int cid = get_conn();
+        set_prop(cid, cid, CFSTR("SetsCursorInBackground"), kCFBooleanTrue);
+    }
+}
+
 bool cm_platform_init(void) {
+    mac_enable_background_cursor_hide();
     mac_request_permissions();
     return true;
 }
