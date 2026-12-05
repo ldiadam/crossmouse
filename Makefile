@@ -38,6 +38,7 @@ app: $(TARGET)
 	  '  <key>CFBundleShortVersionString</key><string>1.0</string>' \
 	  '  <key>CFBundleExecutable</key><string>crossmouse</string>' \
 	  '  <key>CFBundlePackageType</key><string>APPL</string>' \
+	  '  <key>LSUIElement</key><true/>' \
 	  '</dict>' \
 	  '</plist>' > CrossMouse.app/Contents/Info.plist
 	codesign --force --deep --sign - CrossMouse.app 2>/dev/null || true
