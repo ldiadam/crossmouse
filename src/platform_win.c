@@ -227,6 +227,7 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
             win_move_abs(g_client.cur_x, g_client.cur_y);
 
             if (leave) {
+                win_move_abs(g_client.screen_w - 1, g_client.screen_h - 1);
                 cm_event_t ret = {
                     .type = CM_EVT_FOCUS,
                     .code = (uint16_t)g_client.return_edge,

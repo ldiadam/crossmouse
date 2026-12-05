@@ -101,6 +101,7 @@ static struct {
     bool btn_middle;
     CGEventFlags mod_flags;
     double enter_time;
+    bool cursor_hidden;
 } g_client;
 
 static void mac_request_permissions(void) {
@@ -140,6 +141,10 @@ bool cm_platform_get_screen_size(int *width, int *height) {
 }
 
 void cm_platform_client_reset(bool swap_cmd_ctrl) {
+    if (g_client.cursor_hidden) {
+        CGDisplayShowCursor(CGMainDisplayID());
+        g_client.cursor_hidden = false;
+    }
     cm_platform_get_screen_size(&g_client.screen_w, &g_client.screen_h);
     g_client.cur_x = g_client.screen_w / 2;
     g_client.cur_y = g_client.screen_h / 2;
@@ -233,6 +238,10 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
                         break;
                 }
                 g_client.enter_time = CFAbsoluteTimeGetCurrent();
+                if (g_client.cursor_hidden) {
+                    CGDisplayShowCursor(CGMainDisplayID());
+                    g_client.cursor_hidden = false;
+                }
                 CGWarpMouseCursorPosition(CGPointMake((CGFloat)g_client.cur_x, (CGFloat)g_client.cur_y));
                 mac_post_mouse_move(g_client.cur_x, g_client.cur_y);
             }
@@ -265,6 +274,13 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
             mac_post_mouse_move(g_client.cur_x, g_client.cur_y);
 
             if (leave) {
+                int32_t corner_x = g_client.screen_w - 1;
+                int32_t corner_y = g_client.screen_h - 1;
+                CGWarpMouseCursorPosition(CGPointMake((CGFloat)corner_x, (CGFloat)corner_y));
+                if (!g_client.cursor_hidden) {
+                    CGDisplayHideCursor(CGMainDisplayID());
+                    g_client.cursor_hidden = true;
+                }
                 cm_event_t ret = {
                     .type = CM_EVT_FOCUS,
                     .code = (uint16_t)g_client.return_edge,
@@ -418,7 +434,8 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
                 atomic_store(&g_master.focused_on_client, true);
                 atomic_store(&g_master.skip_warp_moves, 1);
                 CGAssociateMouseAndMouseCursorPosition(false);
-                CGWarpMouseCursorPosition(CGPointMake(g_master.screen_w / 2.0, g_master.screen_h / 2.0));
+                CGDisplayHideCursor(CGMainDisplayID());
+                CGWarpMouseCursorPosition(CGPointMake((CGFloat)(g_master.screen_w - 1), (CGFloat)(g_master.screen_h - 1)));
                 cm_event_t evt = {
                     .type = CM_EVT_FOCUS,
                     .code = (uint16_t)g_master.edge,
@@ -496,6 +513,7 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
                 (flags & kCGEventFlagMaskShift)) {
                 atomic_store(&g_master.focused_on_client, false);
                 CGAssociateMouseAndMouseCursorPosition(true);
+                CGDisplayShowCursor(CGMainDisplayID());
                 printf("[master] Panic hotkey -> Focus restored to Master\n");
                 fflush(stdout);
                 return NULL;
@@ -557,6 +575,7 @@ static void *master_recv_thread(void *arg) {
                     break;
             }
             CGAssociateMouseAndMouseCursorPosition(true);
+            CGDisplayShowCursor(CGMainDisplayID());
             CGWarpMouseCursorPosition(CGPointMake((CGFloat)rx, (CGFloat)ry));
             atomic_store(&g_master.focused_on_client, false);
             printf("[master] Focus <- Master\n");
@@ -566,6 +585,7 @@ static void *master_recv_thread(void *arg) {
 
     atomic_store(&g_master.focused_on_client, false);
     CGAssociateMouseAndMouseCursorPosition(true);
+    CGDisplayShowCursor(CGMainDisplayID());
     if (g_master.run_loop) {
         CFRunLoopStop(g_master.run_loop);
     }
@@ -621,6 +641,7 @@ void cm_platform_run_master(cm_socket_t sock, cm_edge_t edge, bool swap_cmd_ctrl
     CFRunLoopRun();
 
     CGAssociateMouseAndMouseCursorPosition(true);
+    CGDisplayShowCursor(CGMainDisplayID());
     CGEventTapEnable(g_master.tap, false);
     CFRunLoopRemoveSource(g_master.run_loop, source, kCFRunLoopCommonModes);
     CFRelease(source);
