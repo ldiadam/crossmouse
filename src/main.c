@@ -80,8 +80,23 @@ static int run_master(const cm_config_t *cfg) {
         return 1;
     }
 
+    char lan_ip[64];
+    bool has_lan_ip = cm_net_get_local_ip(lan_ip, sizeof(lan_ip));
+
     do {
-        printf("[master] Listening on 0.0.0.0:%u (waiting for client)...\n", cfg->port);
+        if (has_lan_ip) {
+            printf("[master] Listening on 0.0.0.0:%u | LAN IP: %s (waiting for client)...\n",
+                   cfg->port, lan_ip);
+            if (!cfg->test_ping) {
+                printf("[master] Connect client: crossmouse --client %s", lan_ip);
+                if (cfg->port != CM_DEFAULT_PORT) {
+                    printf(" --port %u", cfg->port);
+                }
+                printf("\n");
+            }
+        } else {
+            printf("[master] Listening on 0.0.0.0:%u (waiting for client)...\n", cfg->port);
+        }
         fflush(stdout);
 
         char peer_ip[64];

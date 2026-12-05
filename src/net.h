@@ -18,6 +18,7 @@ typedef int cm_socket_t;
 
 bool cm_net_init(void);
 void cm_net_cleanup(void);
+bool cm_net_get_local_ip(char *out_ip, size_t out_ip_len);
 
 cm_socket_t cm_tcp_listen(uint16_t port);
 cm_socket_t cm_tcp_accept(cm_socket_t listen_sock, char *peer_ip, size_t peer_ip_len);

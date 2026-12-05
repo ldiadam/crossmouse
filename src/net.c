@@ -235,3 +235,57 @@ void cm_sleep_ms(uint32_t ms) {
     usleep(ms * 1000);
 #endif
 }
+
+bool cm_net_get_local_ip(char *out_ip, size_t out_ip_len) {
+    if (!out_ip || out_ip_len == 0) {
+        return false;
+    }
+
+    cm_socket_t sock = socket(AF_INET, SOCK_DGRAM, 0);
+    if (sock != CM_INVALID_SOCKET) {
+        struct sockaddr_in remote;
+        memset(&remote, 0, sizeof(remote));
+        remote.sin_family = AF_INET;
+        remote.sin_port = htons(53);
+        inet_pton(AF_INET, "8.8.8.8", &remote.sin_addr);
+
+        if (connect(sock, (struct sockaddr *)&remote, sizeof(remote)) == 0) {
+            struct sockaddr_in local_addr;
+#ifdef _WIN32
+            int addr_len = (int)sizeof(local_addr);
+#else
+            socklen_t addr_len = (socklen_t)sizeof(local_addr);
+#endif
+            if (getsockname(sock, (struct sockaddr *)&local_addr, &addr_len) == 0 &&
+                local_addr.sin_addr.s_addr != htonl(INADDR_LOOPBACK) &&
+                local_addr.sin_addr.s_addr != htonl(INADDR_ANY) &&
+                inet_ntop(AF_INET, &local_addr.sin_addr, out_ip, (socklen_t)out_ip_len)) {
+                cm_tcp_close(sock);
+                return true;
+            }
+        }
+        cm_tcp_close(sock);
+    }
+
+    char hostname[256];
+    if (gethostname(hostname, sizeof(hostname)) == 0) {
+        struct addrinfo hints;
+        memset(&hints, 0, sizeof(hints));
+        hints.ai_family = AF_INET;
+        struct addrinfo *res = NULL;
+        if (getaddrinfo(hostname, NULL, &hints, &res) == 0 && res) {
+            for (struct addrinfo *p = res; p != NULL; p = p->ai_next) {
+                struct sockaddr_in *addr = (struct sockaddr_in *)p->ai_addr;
+                if (addr->sin_addr.s_addr != htonl(INADDR_LOOPBACK) &&
+                    addr->sin_addr.s_addr != htonl(INADDR_ANY) &&
+                    inet_ntop(AF_INET, &addr->sin_addr, out_ip, (socklen_t)out_ip_len)) {
+                    freeaddrinfo(res);
+                    return true;
+                }
+            }
+            freeaddrinfo(res);
+        }
+    }
+
+    return false;
+}
