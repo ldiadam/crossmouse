@@ -320,13 +320,6 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
                 win_release_held_modifiers();
                 win_move_abs(g_client.screen_w - 1, g_client.screen_h - 1);
 
-                char *clip = NULL;
-                size_t clip_len = 0;
-                if (win_get_clipboard_utf8(&clip, &clip_len)) {
-                    cm_send_clipboard(sock, clip, clip_len);
-                    free(clip);
-                }
-
                 cm_event_t ret = {
                     .type = CM_EVT_FOCUS,
                     .code = (uint16_t)g_client.return_edge,
@@ -334,6 +327,13 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
                     .y = norm
                 };
                 cm_send_event(sock, &ret);
+
+                char *clip = NULL;
+                size_t clip_len = 0;
+                if (win_get_clipboard_utf8(&clip, &clip_len)) {
+                    cm_send_clipboard(sock, clip, clip_len);
+                    free(clip);
+                }
             }
             break;
         }

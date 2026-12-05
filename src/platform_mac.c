@@ -382,13 +382,6 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
                     g_client.cursor_hidden = true;
                 }
 
-                char *clip = NULL;
-                size_t clip_len = 0;
-                if (mac_get_clipboard_utf8(&clip, &clip_len)) {
-                    cm_send_clipboard(sock, clip, clip_len);
-                    free(clip);
-                }
-
                 cm_event_t ret = {
                     .type = CM_EVT_FOCUS,
                     .code = (uint16_t)g_client.return_edge,
@@ -396,6 +389,13 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
                     .y = norm
                 };
                 cm_send_event(sock, &ret);
+
+                char *clip = NULL;
+                size_t clip_len = 0;
+                if (mac_get_clipboard_utf8(&clip, &clip_len)) {
+                    cm_send_clipboard(sock, clip, clip_len);
+                    free(clip);
+                }
             }
             break;
         }
