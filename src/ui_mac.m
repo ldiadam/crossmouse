@@ -3,6 +3,7 @@
 #import <Cocoa/Cocoa.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "ui.h"
 
 @interface CMAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate>
@@ -105,13 +106,33 @@ static cm_config_t g_ui_cfg;
     }
 }
 
+- (void)clearLogs:(id)sender {
+    (void)sender;
+    char log_path[512];
+    if (cm_app_get_log_path(log_path, sizeof(log_path))) {
+        FILE *fp = fopen(log_path, "w");
+        if (fp) fclose(fp);
+    }
+    self.lastLogSize = -1;
+    self.logTextView.string = @"";
+}
+
 - (void)refreshStatus:(NSTimer *)timer {
     (void)timer;
     char buf[256];
     cm_app_get_status(buf, sizeof(buf));
     NSString *s = [NSString stringWithUTF8String:buf];
     self.statusMenuItem.title = s;
-    self.statusLabel.stringValue = s;
+
+    NSColor *dotColor = [NSColor secondaryLabelColor];
+    if (strstr(buf, "Connected")) {
+        dotColor = [NSColor systemGreenColor];
+    } else if (strstr(buf, "Waiting") || strstr(buf, "Searching") || strstr(buf, "Connecting")) {
+        dotColor = [NSColor systemOrangeColor];
+    }
+    self.statusLabel.stringValue = [NSString stringWithFormat:@"●  %@", s];
+    self.statusLabel.textColor = dotColor;
+
     [self refreshLogBox];
 }
 
@@ -171,7 +192,7 @@ static cm_config_t g_ui_cfg;
 }
 
 - (void)buildWindow {
-    NSRect frame = NSMakeRect(0, 0, 404, 304);
+    NSRect frame = NSMakeRect(0, 0, 420, 330);
     NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
     self.window = [[NSWindow alloc] initWithContentRect:frame
                                               styleMask:style
@@ -183,58 +204,70 @@ static cm_config_t g_ui_cfg;
 
     NSView *cv = self.window.contentView;
 
-    self.statusLabel = [NSTextField labelWithString:@"Starting..."];
-    self.statusLabel.frame = NSMakeRect(16, 268, 372, 20);
+    self.statusLabel = [NSTextField labelWithString:@"●  Starting..."];
+    self.statusLabel.frame = NSMakeRect(16, 294, 388, 22);
+    self.statusLabel.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
     [cv addSubview:self.statusLabel];
 
+    NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(16, 194, 388, 92)];
+    box.title = @"Settings";
+    [cv addSubview:box];
+
+    NSView *bcv = box.contentView;
     self.masterRadio = [NSButton radioButtonWithTitle:@"Master (Share this Mac)"
                                                target:self
                                                action:@selector(onRoleChanged:)];
-    self.masterRadio.frame = NSMakeRect(16, 236, 180, 22);
-    [cv addSubview:self.masterRadio];
+    self.masterRadio.frame = NSMakeRect(12, 42, 180, 22);
+    [bcv addSubview:self.masterRadio];
 
     self.clientRadio = [NSButton radioButtonWithTitle:@"Client (Auto-connect)"
                                                target:self
                                                action:@selector(onRoleChanged:)];
-    self.clientRadio.frame = NSMakeRect(204, 236, 184, 22);
-    [cv addSubview:self.clientRadio];
+    self.clientRadio.frame = NSMakeRect(198, 42, 174, 22);
+    [bcv addSubview:self.clientRadio];
 
     NSTextField *edgeLbl = [NSTextField labelWithString:@"Screen Edge:"];
-    edgeLbl.frame = NSMakeRect(16, 204, 84, 20);
-    [cv addSubview:edgeLbl];
+    edgeLbl.frame = NSMakeRect(12, 10, 84, 20);
+    [bcv addSubview:edgeLbl];
 
-    self.edgePopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(102, 200, 110, 26) pullsDown:NO];
+    self.edgePopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(98, 6, 104, 26) pullsDown:NO];
     [self.edgePopup addItemsWithTitles:@[@"Left", @"Right", @"Top", @"Bottom"]];
     self.edgePopup.target = self;
     self.edgePopup.action = @selector(onEdgeChanged:);
-    [cv addSubview:self.edgePopup];
+    [bcv addSubview:self.edgePopup];
 
     self.swapCheckbox = [NSButton checkboxWithTitle:@"Swap Ctrl <-> Cmd"
                                              target:self
                                              action:@selector(onSwapChanged:)];
-    self.swapCheckbox.frame = NSMakeRect(228, 203, 160, 22);
-    [cv addSubview:self.swapCheckbox];
+    self.swapCheckbox.frame = NSMakeRect(216, 9, 158, 22);
+    [bcv addSubview:self.swapCheckbox];
 
-    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(16, 48, 372, 140)];
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(16, 48, 388, 136)];
     scroll.hasVerticalScroller = YES;
     scroll.borderType = NSBezelBorder;
 
-    self.logTextView = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 356, 140)];
+    self.logTextView = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 372, 136)];
     self.logTextView.editable = NO;
     self.logTextView.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
     scroll.documentView = self.logTextView;
     [cv addSubview:scroll];
 
+    NSButton *clearBtn = [NSButton buttonWithTitle:@"Clear Logs"
+                                            target:self
+                                            action:@selector(clearLogs:)];
+    clearBtn.frame = NSMakeRect(16, 12, 96, 26);
+    [cv addSubview:clearBtn];
+
     NSButton *privBtn = [NSButton buttonWithTitle:@"Permissions..."
                                            target:self
                                            action:@selector(openPrivacy:)];
-    privBtn.frame = NSMakeRect(16, 12, 114, 26);
+    privBtn.frame = NSMakeRect(118, 12, 114, 26);
     [cv addSubview:privBtn];
 
     NSButton *quitBtn = [NSButton buttonWithTitle:@"Quit"
                                            target:self
                                            action:@selector(quitApp:)];
-    quitBtn.frame = NSMakeRect(312, 12, 76, 26);
+    quitBtn.frame = NSMakeRect(324, 12, 80, 26);
     [cv addSubview:quitBtn];
 }
 

@@ -20,6 +20,7 @@ enum {
     IDC_EDGE_COMBO,
     IDC_SWAP_CHK,
     IDC_LOG_BOX,
+    IDC_CLEAR_BTN,
     IDC_QUIT_BTN
 };
 
@@ -32,7 +33,10 @@ static HWND g_rad_client = NULL;
 static HWND g_cmb_edge = NULL;
 static HWND g_chk_swap = NULL;
 static HWND g_txt_log = NULL;
-static HFONT g_font = NULL;
+static HFONT g_font_ui = NULL;
+static HFONT g_font_bold = NULL;
+static HFONT g_font_mono = NULL;
+static COLORREF g_status_color = RGB(100, 100, 100);
 static long g_last_log_size = -1;
 
 static void refresh_log_box(void) {
@@ -88,15 +92,36 @@ static void refresh_log_box(void) {
     free(raw);
 }
 
+static void clear_logs(void) {
+    char log_path[512];
+    if (cm_app_get_log_path(log_path, sizeof(log_path))) {
+        FILE *fp = fopen(log_path, "w");
+        if (fp) fclose(fp);
+    }
+    g_last_log_size = -1;
+    if (g_txt_log) SetWindowTextW(g_txt_log, L"");
+}
+
 static void update_status_ui(void) {
     char status[256];
     cm_app_get_status(status, sizeof(status));
+
+    if (strstr(status, "Connected")) {
+        g_status_color = RGB(22, 163, 74);
+    } else if (strstr(status, "Waiting") || strstr(status, "Searching") || strstr(status, "Connecting")) {
+        g_status_color = RGB(217, 119, 6);
+    } else {
+        g_status_color = RGB(107, 114, 128);
+    }
 
     wchar_t wstatus[256];
     MultiByteToWideChar(CP_UTF8, 0, status, -1, wstatus, 256);
 
     if (g_lbl_status) {
-        SetWindowTextW(g_lbl_status, wstatus);
+        wchar_t label[280];
+        _snwprintf(label, 280, L"\x25CF  %ls", wstatus);
+        label[279] = L'\0';
+        SetWindowTextW(g_lbl_status, label);
     }
 
     _snwprintf(g_nid.szTip, sizeof(g_nid.szTip) / sizeof(wchar_t), L"CrossMouse: %ls", wstatus);
@@ -147,28 +172,55 @@ static void show_tray_menu(HWND hwnd) {
     DestroyMenu(menu);
 }
 
-static void create_controls(HWND hwnd, HINSTANCE hinst) {
-    g_font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+static void init_fonts(void) {
+    NONCLIENTMETRICSW ncm;
+    ZeroMemory(&ncm, sizeof(ncm));
+    ncm.cbSize = sizeof(ncm);
+    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(ncm), &ncm, 0)) {
+        g_font_ui = CreateFontIndirectW(&ncm.lfMessageFont);
+        LOGFONTW lf_bold = ncm.lfMessageFont;
+        lf_bold.lfWeight = FW_SEMIBOLD;
+        lf_bold.lfHeight = (lf_bold.lfHeight < 0) ? (lf_bold.lfHeight - 2) : (lf_bold.lfHeight + 2);
+        g_font_bold = CreateFontIndirectW(&lf_bold);
+    } else {
+        g_font_ui = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+        g_font_bold = g_font_ui;
+    }
 
-    g_lbl_status = CreateWindowW(L"STATIC", L"Starting...",
+    g_font_mono = CreateFontW(-12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                              CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Consolas");
+    if (!g_font_mono) {
+        g_font_mono = (HFONT)GetStockObject(ANSI_FIXED_FONT);
+    }
+}
+
+static void create_controls(HWND hwnd, HINSTANCE hinst) {
+    init_fonts();
+
+    g_lbl_status = CreateWindowW(L"STATIC", L"\x25CF  Starting...",
                                  WS_CHILD | WS_VISIBLE,
-                                 16, 14, 370, 20, hwnd, (HMENU)IDC_STATUS, hinst, NULL);
+                                 16, 14, 388, 24, hwnd, (HMENU)IDC_STATUS, hinst, NULL);
+
+    HWND grp = CreateWindowW(L"BUTTON", L"Settings",
+                             WS_CHILD | WS_VISIBLE | BS_GROUPBOX,
+                             16, 42, 388, 92, hwnd, NULL, hinst, NULL);
 
     g_rad_master = CreateWindowW(L"BUTTON", L"Master (Share this PC)",
                                  WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | WS_GROUP,
-                                 16, 44, 180, 22, hwnd, (HMENU)IDC_RADIO_MASTER, hinst, NULL);
+                                 30, 66, 174, 22, hwnd, (HMENU)IDC_RADIO_MASTER, hinst, NULL);
 
     g_rad_client = CreateWindowW(L"BUTTON", L"Client (Auto-connect)",
                                  WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON,
-                                 206, 44, 180, 22, hwnd, (HMENU)IDC_RADIO_CLIENT, hinst, NULL);
+                                 214, 66, 174, 22, hwnd, (HMENU)IDC_RADIO_CLIENT, hinst, NULL);
 
     HWND lbl_edge = CreateWindowW(L"STATIC", L"Screen Edge:",
                                   WS_CHILD | WS_VISIBLE,
-                                  16, 78, 80, 20, hwnd, NULL, hinst, NULL);
+                                  30, 100, 82, 20, hwnd, NULL, hinst, NULL);
 
     g_cmb_edge = CreateWindowW(L"COMBOBOX", L"",
                                WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
-                               102, 74, 110, 120, hwnd, (HMENU)IDC_EDGE_COMBO, hinst, NULL);
+                               116, 96, 100, 120, hwnd, (HMENU)IDC_EDGE_COMBO, hinst, NULL);
     SendMessageW(g_cmb_edge, CB_ADDSTRING, 0, (LPARAM)L"Left");
     SendMessageW(g_cmb_edge, CB_ADDSTRING, 0, (LPARAM)L"Right");
     SendMessageW(g_cmb_edge, CB_ADDSTRING, 0, (LPARAM)L"Top");
@@ -176,21 +228,28 @@ static void create_controls(HWND hwnd, HINSTANCE hinst) {
 
     g_chk_swap = CreateWindowW(L"BUTTON", L"Swap Ctrl <-> Cmd",
                                WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-                               230, 76, 156, 22, hwnd, (HMENU)IDC_SWAP_CHK, hinst, NULL);
+                               232, 98, 156, 22, hwnd, (HMENU)IDC_SWAP_CHK, hinst, NULL);
 
     g_txt_log = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                 WS_CHILD | WS_VISIBLE | WS_VSCROLL |
                                 ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
-                                16, 110, 372, 145, hwnd, (HMENU)IDC_LOG_BOX, hinst, NULL);
+                                16, 146, 388, 134, hwnd, (HMENU)IDC_LOG_BOX, hinst, NULL);
+
+    HWND btn_clear = CreateWindowW(L"BUTTON", L"Clear Logs",
+                                   WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                   16, 290, 92, 28, hwnd, (HMENU)IDC_CLEAR_BTN, hinst, NULL);
 
     HWND btn_quit = CreateWindowW(L"BUTTON", L"Quit",
                                   WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                  312, 266, 76, 26, hwnd, (HMENU)IDC_QUIT_BTN, hinst, NULL);
+                                  320, 290, 84, 28, hwnd, (HMENU)IDC_QUIT_BTN, hinst, NULL);
 
-    HWND ctrls[] = { g_lbl_status, g_rad_master, g_rad_client, lbl_edge,
-                     g_cmb_edge, g_chk_swap, g_txt_log, btn_quit };
-    for (size_t i = 0; i < sizeof(ctrls) / sizeof(ctrls[0]); i++) {
-        SendMessageW(ctrls[i], WM_SETFONT, (WPARAM)g_font, TRUE);
+    SendMessageW(g_lbl_status, WM_SETFONT, (WPARAM)g_font_bold, TRUE);
+    SendMessageW(g_txt_log, WM_SETFONT, (WPARAM)g_font_mono, TRUE);
+
+    HWND ui_ctrls[] = { grp, g_rad_master, g_rad_client, lbl_edge,
+                        g_cmb_edge, g_chk_swap, btn_clear, btn_quit };
+    for (size_t i = 0; i < sizeof(ui_ctrls) / sizeof(ui_ctrls[0]); i++) {
+        SendMessageW(ui_ctrls[i], WM_SETFONT, (WPARAM)g_font_ui, TRUE);
     }
 }
 
@@ -208,6 +267,20 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 update_status_ui();
             }
             return 0;
+        case WM_CTLCOLORSTATIC: {
+            HWND target = (HWND)lParam;
+            HDC hdc = (HDC)wParam;
+            if (target == g_lbl_status) {
+                SetTextColor(hdc, g_status_color);
+                SetBkMode(hdc, TRANSPARENT);
+                return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
+            }
+            if (target == g_txt_log) {
+                SetBkColor(hdc, GetSysColor(COLOR_WINDOW));
+                return (LRESULT)GetSysColorBrush(COLOR_WINDOW);
+            }
+            break;
+        }
         case WM_COMMAND: {
             int id = LOWORD(wParam);
             int code = HIWORD(wParam);
@@ -215,6 +288,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 show_main_window();
             } else if (id == IDM_QUIT || id == IDC_QUIT_BTN) {
                 DestroyWindow(hwnd);
+            } else if (id == IDC_CLEAR_BTN && code == BN_CLICKED) {
+                clear_logs();
             } else if (id == IDC_RADIO_MASTER && code == BN_CLICKED) {
                 g_ui_cfg.role = ROLE_MASTER;
                 restart_service();
@@ -279,7 +354,7 @@ int cm_ui_run(cm_config_t *initial_cfg) {
     RegisterClassW(&wc);
 
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT rc = { 0, 0, 404, 304 };
+    RECT rc = { 0, 0, 420, 330 };
     AdjustWindowRect(&rc, style, FALSE);
 
     g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"CrossMouse", style,
