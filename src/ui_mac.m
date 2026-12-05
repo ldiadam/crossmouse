@@ -15,6 +15,8 @@
 @property (strong, nonatomic) NSButton *clientRadio;
 @property (strong, nonatomic) NSPopUpButton *edgePopup;
 @property (strong, nonatomic) NSButton *swapCheckbox;
+@property (strong, nonatomic) NSTextField *hostField;
+@property (strong, nonatomic) NSButton *applyButton;
 @property (strong, nonatomic) NSTextView *logTextView;
 @property (strong, nonatomic) NSTimer *statusTimer;
 @property (assign, nonatomic) long lastLogSize;
@@ -70,6 +72,12 @@ static cm_config_t g_ui_cfg;
     }
     [self.edgePopup selectItemAtIndex:idx];
     self.swapCheckbox.state = g_ui_cfg.swap_cmd_ctrl ? NSControlStateValueOn : NSControlStateValueOff;
+
+    const char *host = g_ui_cfg.peer_host[0] ? g_ui_cfg.peer_host : "auto";
+    self.hostField.stringValue = [NSString stringWithUTF8String:host];
+    BOOL isClient = (g_ui_cfg.role == ROLE_CLIENT);
+    self.hostField.enabled = isClient;
+    self.applyButton.enabled = isClient;
 }
 
 - (void)refreshLogBox {
@@ -166,6 +174,15 @@ static cm_config_t g_ui_cfg;
     [self restartService];
 }
 
+- (void)onApplyHost:(id)sender {
+    (void)sender;
+    NSString *trimmed = [self.hostField.stringValue
+        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    const char *val = (trimmed.length > 0) ? trimmed.UTF8String : "auto";
+    snprintf(g_ui_cfg.peer_host, sizeof(g_ui_cfg.peer_host), "%s", val);
+    [self restartService];
+}
+
 - (void)openWindow:(id)sender {
     (void)sender;
     [NSApp activateIgnoringOtherApps:YES];
@@ -192,7 +209,7 @@ static cm_config_t g_ui_cfg;
 }
 
 - (void)buildWindow {
-    NSRect frame = NSMakeRect(0, 0, 420, 330);
+    NSRect frame = NSMakeRect(0, 0, 420, 362);
     NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
     self.window = [[NSWindow alloc] initWithContentRect:frame
                                               styleMask:style
@@ -205,11 +222,11 @@ static cm_config_t g_ui_cfg;
     NSView *cv = self.window.contentView;
 
     self.statusLabel = [NSTextField labelWithString:@"●  Starting..."];
-    self.statusLabel.frame = NSMakeRect(16, 294, 388, 22);
+    self.statusLabel.frame = NSMakeRect(16, 326, 388, 22);
     self.statusLabel.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
     [cv addSubview:self.statusLabel];
 
-    NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(16, 194, 388, 92)];
+    NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(16, 194, 388, 124)];
     box.title = @"Settings";
     [cv addSubview:box];
 
@@ -217,20 +234,20 @@ static cm_config_t g_ui_cfg;
     self.masterRadio = [NSButton radioButtonWithTitle:@"Master (Share this Mac)"
                                                target:self
                                                action:@selector(onRoleChanged:)];
-    self.masterRadio.frame = NSMakeRect(12, 42, 180, 22);
+    self.masterRadio.frame = NSMakeRect(12, 74, 180, 22);
     [bcv addSubview:self.masterRadio];
 
     self.clientRadio = [NSButton radioButtonWithTitle:@"Client (Auto-connect)"
                                                target:self
                                                action:@selector(onRoleChanged:)];
-    self.clientRadio.frame = NSMakeRect(198, 42, 174, 22);
+    self.clientRadio.frame = NSMakeRect(198, 74, 174, 22);
     [bcv addSubview:self.clientRadio];
 
     NSTextField *edgeLbl = [NSTextField labelWithString:@"Screen Edge:"];
-    edgeLbl.frame = NSMakeRect(12, 10, 84, 20);
+    edgeLbl.frame = NSMakeRect(12, 42, 84, 20);
     [bcv addSubview:edgeLbl];
 
-    self.edgePopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(98, 6, 104, 26) pullsDown:NO];
+    self.edgePopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(98, 38, 104, 26) pullsDown:NO];
     [self.edgePopup addItemsWithTitles:@[@"Left", @"Right", @"Top", @"Bottom"]];
     self.edgePopup.target = self;
     self.edgePopup.action = @selector(onEdgeChanged:);
@@ -239,8 +256,24 @@ static cm_config_t g_ui_cfg;
     self.swapCheckbox = [NSButton checkboxWithTitle:@"Swap Ctrl <-> Cmd"
                                              target:self
                                              action:@selector(onSwapChanged:)];
-    self.swapCheckbox.frame = NSMakeRect(216, 9, 158, 22);
+    self.swapCheckbox.frame = NSMakeRect(216, 41, 158, 22);
     [bcv addSubview:self.swapCheckbox];
+
+    NSTextField *hostLbl = [NSTextField labelWithString:@"Master IP:"];
+    hostLbl.frame = NSMakeRect(12, 10, 84, 20);
+    [bcv addSubview:hostLbl];
+
+    self.hostField = [[NSTextField alloc] initWithFrame:NSMakeRect(100, 8, 186, 22)];
+    self.hostField.placeholderString = @"auto";
+    self.hostField.target = self;
+    self.hostField.action = @selector(onApplyHost:);
+    [bcv addSubview:self.hostField];
+
+    self.applyButton = [NSButton buttonWithTitle:@"Connect"
+                                          target:self
+                                          action:@selector(onApplyHost:)];
+    self.applyButton.frame = NSMakeRect(292, 6, 82, 26);
+    [bcv addSubview:self.applyButton];
 
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(16, 48, 388, 136)];
     scroll.hasVerticalScroller = YES;

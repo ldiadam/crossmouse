@@ -19,6 +19,8 @@ enum {
     IDC_RADIO_CLIENT,
     IDC_EDGE_COMBO,
     IDC_SWAP_CHK,
+    IDC_HOST_EDIT,
+    IDC_APPLY_BTN,
     IDC_LOG_BOX,
     IDC_CLEAR_BTN,
     IDC_QUIT_BTN
@@ -32,6 +34,8 @@ static HWND g_rad_master = NULL;
 static HWND g_rad_client = NULL;
 static HWND g_cmb_edge = NULL;
 static HWND g_chk_swap = NULL;
+static HWND g_edt_host = NULL;
+static HWND g_btn_apply = NULL;
 static HWND g_txt_log = NULL;
 static HFONT g_font_ui = NULL;
 static HFONT g_font_bold = NULL;
@@ -143,6 +147,16 @@ static void sync_controls_from_cfg(void) {
     }
     SendMessageW(g_cmb_edge, CB_SETCURSEL, (WPARAM)idx, 0);
     SendMessageW(g_chk_swap, BM_SETCHECK, g_ui_cfg.swap_cmd_ctrl ? BST_CHECKED : BST_UNCHECKED, 0);
+
+    if (g_edt_host) {
+        wchar_t whost[128];
+        const char *host = g_ui_cfg.peer_host[0] ? g_ui_cfg.peer_host : "auto";
+        MultiByteToWideChar(CP_UTF8, 0, host, -1, whost, 128);
+        SetWindowTextW(g_edt_host, whost);
+        BOOL is_client = (g_ui_cfg.role == ROLE_CLIENT);
+        EnableWindow(g_edt_host, is_client);
+        EnableWindow(g_btn_apply, is_client);
+    }
 }
 
 static void restart_service(void) {
@@ -204,7 +218,7 @@ static void create_controls(HWND hwnd, HINSTANCE hinst) {
 
     HWND grp = CreateWindowW(L"BUTTON", L"Settings",
                              WS_CHILD | WS_VISIBLE | BS_GROUPBOX,
-                             16, 42, 388, 92, hwnd, NULL, hinst, NULL);
+                             16, 42, 388, 124, hwnd, NULL, hinst, NULL);
 
     g_rad_master = CreateWindowW(L"BUTTON", L"Master (Share this PC)",
                                  WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | WS_GROUP,
@@ -230,24 +244,37 @@ static void create_controls(HWND hwnd, HINSTANCE hinst) {
                                WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
                                232, 98, 156, 22, hwnd, (HMENU)IDC_SWAP_CHK, hinst, NULL);
 
+    HWND lbl_host = CreateWindowW(L"STATIC", L"Master IP:",
+                                  WS_CHILD | WS_VISIBLE,
+                                  30, 134, 82, 20, hwnd, NULL, hinst, NULL);
+
+    g_edt_host = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"auto",
+                                 WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
+                                 116, 130, 194, 24, hwnd, (HMENU)IDC_HOST_EDIT, hinst, NULL);
+
+    g_btn_apply = CreateWindowW(L"BUTTON", L"Connect",
+                                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                318, 129, 72, 26, hwnd, (HMENU)IDC_APPLY_BTN, hinst, NULL);
+
     g_txt_log = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                 WS_CHILD | WS_VISIBLE | WS_VSCROLL |
                                 ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
-                                16, 146, 388, 134, hwnd, (HMENU)IDC_LOG_BOX, hinst, NULL);
+                                16, 178, 388, 134, hwnd, (HMENU)IDC_LOG_BOX, hinst, NULL);
 
     HWND btn_clear = CreateWindowW(L"BUTTON", L"Clear Logs",
                                    WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                   16, 290, 92, 28, hwnd, (HMENU)IDC_CLEAR_BTN, hinst, NULL);
+                                   16, 322, 92, 28, hwnd, (HMENU)IDC_CLEAR_BTN, hinst, NULL);
 
     HWND btn_quit = CreateWindowW(L"BUTTON", L"Quit",
                                   WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                  320, 290, 84, 28, hwnd, (HMENU)IDC_QUIT_BTN, hinst, NULL);
+                                  320, 322, 84, 28, hwnd, (HMENU)IDC_QUIT_BTN, hinst, NULL);
 
     SendMessageW(g_lbl_status, WM_SETFONT, (WPARAM)g_font_bold, TRUE);
     SendMessageW(g_txt_log, WM_SETFONT, (WPARAM)g_font_mono, TRUE);
 
     HWND ui_ctrls[] = { grp, g_rad_master, g_rad_client, lbl_edge,
-                        g_cmb_edge, g_chk_swap, btn_clear, btn_quit };
+                        g_cmb_edge, g_chk_swap, lbl_host, g_edt_host, g_btn_apply,
+                        btn_clear, btn_quit };
     for (size_t i = 0; i < sizeof(ui_ctrls) / sizeof(ui_ctrls[0]); i++) {
         SendMessageW(ui_ctrls[i], WM_SETFONT, (WPARAM)g_font_ui, TRUE);
     }
@@ -292,9 +319,19 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 clear_logs();
             } else if (id == IDC_RADIO_MASTER && code == BN_CLICKED) {
                 g_ui_cfg.role = ROLE_MASTER;
+                sync_controls_from_cfg();
                 restart_service();
             } else if (id == IDC_RADIO_CLIENT && code == BN_CLICKED) {
                 g_ui_cfg.role = ROLE_CLIENT;
+                sync_controls_from_cfg();
+                restart_service();
+            } else if (id == IDC_APPLY_BTN && code == BN_CLICKED) {
+                wchar_t whost[128];
+                GetWindowTextW(g_edt_host, whost, 128);
+                char host[128];
+                WideCharToMultiByte(CP_UTF8, 0, whost, -1, host, sizeof(host), NULL, NULL);
+                if (!host[0]) snprintf(host, sizeof(host), "auto");
+                snprintf(g_ui_cfg.peer_host, sizeof(g_ui_cfg.peer_host), "%s", host);
                 restart_service();
             } else if (id == IDC_EDGE_COMBO && code == CBN_SELCHANGE) {
                 int sel = (int)SendMessageW(g_cmb_edge, CB_GETCURSEL, 0, 0);
@@ -354,7 +391,7 @@ int cm_ui_run(cm_config_t *initial_cfg) {
     RegisterClassW(&wc);
 
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT rc = { 0, 0, 420, 330 };
+    RECT rc = { 0, 0, 420, 362 };
     AdjustWindowRect(&rc, style, FALSE);
 
     g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"CrossMouse", style,
