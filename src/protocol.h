@@ -22,7 +22,8 @@ typedef enum {
     CM_EVT_KEY = 4,          /* code = cm_key_t, x = down(1)/up(0) */
     CM_EVT_FOCUS = 5,        /* code = edge (1=left,2=right,3=top,4=bottom), x = enter(1)/leave(0), y = norm_pos(0..65535) */
     CM_EVT_HEARTBEAT = 6,
-    CM_EVT_CLIPBOARD = 7     /* x = utf8 payload byte length (followed by payload bytes) */
+    CM_EVT_CLIPBOARD = 7,    /* x = utf8 payload byte length (followed by payload bytes) */
+    CM_EVT_SCREEN_INFO = 8   /* x = screen width, y = screen height */
 } cm_event_type_t;
 
 typedef enum {

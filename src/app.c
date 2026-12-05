@@ -101,6 +101,8 @@ void cm_config_defaults(cm_config_t *cfg) {
     memset(cfg, 0, sizeof(*cfg));
     cfg->role = ROLE_NONE;
     cfg->edge = CM_EDGE_RIGHT;
+    cfg->edge_offset = 0;
+    cfg->client_scale = 100;
     cfg->port = CM_DEFAULT_PORT;
     cfg->swap_cmd_ctrl = false;
     cfg->test_ping = false;
@@ -164,6 +166,10 @@ void cm_config_load(cm_config_t *cfg) {
             else if (strcmp(v, "client") == 0) cfg->role = ROLE_CLIENT;
         } else if (strcmp(k, "edge") == 0) {
             cfg->edge = edge_from_str(v);
+        } else if (strcmp(k, "edge_offset") == 0) {
+            cfg->edge_offset = cm_layout_clamp_i(atoi(v), -100, 100);
+        } else if (strcmp(k, "client_scale") == 0) {
+            cfg->client_scale = cm_layout_clamp_i(atoi(v), 50, 200);
         } else if (strcmp(k, "port") == 0) {
             int p = atoi(v);
             if (p > 0 && p <= 65535) cfg->port = (uint16_t)p;
@@ -186,6 +192,8 @@ void cm_config_save(const cm_config_t *cfg) {
     if (!fp) return;
     fprintf(fp, "role=%s\n", cfg->role == ROLE_MASTER ? "master" : "client");
     fprintf(fp, "edge=%s\n", edge_to_str(cfg->edge));
+    fprintf(fp, "edge_offset=%d\n", cm_layout_clamp_i(cfg->edge_offset, -100, 100));
+    fprintf(fp, "client_scale=%d\n", cm_layout_clamp_i(cfg->client_scale > 0 ? cfg->client_scale : 100, 50, 200));
     fprintf(fp, "port=%u\n", (unsigned)cfg->port);
     fprintf(fp, "swap_cmd_ctrl=%d\n", cfg->swap_cmd_ctrl ? 1 : 0);
     fprintf(fp, "peer_host=%s\n", cfg->peer_host[0] ? cfg->peer_host : "auto");
@@ -257,7 +265,13 @@ static int run_master(const cm_config_t *cfg) {
                 printf("[master] Received heartbeat ack (x=%d, y=%d)\n", reply.x, reply.y);
             }
         } else {
-            cm_platform_run_master(client, cfg->edge, cfg->swap_cmd_ctrl);
+            cm_layout_t layout = {
+                .edge = cfg->edge,
+                .edge_offset = cfg->edge_offset,
+                .client_scale = cfg->client_scale
+            };
+            cm_layout_normalize(&layout);
+            cm_platform_run_master(client, &layout, cfg->swap_cmd_ctrl);
             printf("[master] Client disconnected\n");
         }
 
@@ -329,6 +343,16 @@ static int run_client(const cm_config_t *cfg) {
         }
 
         cm_platform_client_reset(cfg->swap_cmd_ctrl);
+
+        int cw = 0, ch = 0;
+        if (cm_platform_get_screen_size(&cw, &ch) && cw > 0 && ch > 0) {
+            cm_event_t info = {
+                .type = CM_EVT_SCREEN_INFO,
+                .x = (int32_t)cw,
+                .y = (int32_t)ch
+            };
+            cm_send_event(sock, &info);
+        }
 
         cm_event_t evt;
         while (!atomic_load(&g_app.stop_requested) && cm_recv_event(sock, &evt)) {
@@ -418,4 +442,21 @@ void cm_app_stop(void) {
 #endif
     atomic_store(&g_app.running, false);
     set_status("Stopped", NULL);
+}
+
+void cm_app_update_layout(cm_edge_t edge, int edge_offset, int client_scale) {
+    cm_layout_t layout = {
+        .edge = edge,
+        .edge_offset = edge_offset,
+        .client_scale = client_scale
+    };
+    cm_layout_normalize(&layout);
+    g_app.cfg.edge = layout.edge;
+    g_app.cfg.edge_offset = layout.edge_offset;
+    g_app.cfg.client_scale = layout.client_scale;
+    cm_platform_update_master_layout(&layout);
+}
+
+bool cm_app_get_peer_screen(int *width, int *height) {
+    return cm_platform_get_peer_screen_size(width, height);
 }

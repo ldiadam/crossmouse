@@ -14,6 +14,7 @@
 ## Features
 
 - **Symmetric Master / Client:** Use either your **Mac** or **Windows PC** as the Master (the machine with the physical keyboard & mouse).
+- **Visual Screen Adjuster:** Drag-and-drop display arrangement canvas (like Windows/macOS Display Settings) to snap the second screen to any edge, align height/position, and adjust relative scale with live updates.
 - **Native Lightweight UI:** Clean status & settings window with System Tray (Windows) and Menu Bar (macOS) integration, plus live logs.
 - **LAN Auto-Discovery:** Client automatically finds the Master on your local network via UDP broadcast—or enter a **Master IP** manually if your router/VPN blocks broadcasts.
 - **Clipboard Sync:** Plain UTF-8 text syncs automatically whenever your cursor crosses between screens.
@@ -34,7 +35,7 @@ Download the latest release from [**Releases**](https://github.com/ldiadam/cross
   - *Permissions:* Enable **CrossMouse.app** under **System Settings → Privacy & Security → Accessibility** and **Input Monitoring** (when acting as Master).
 
 ### Quick Setup
-1. On the computer with your physical keyboard & mouse, select **Master** and pick the **Screen Edge** where the other computer sits (e.g., `Right`).
+1. On the computer with your physical keyboard & mouse, select **Master** and drag Screen **2** in the **Screen Arrangement** canvas to match your physical monitor layout (edge, height/offset, and relative size).
 2. On the second computer, select **Client** (leave **Master IP** as `auto`, or enter the Master's LAN IP shown in its status bar) and check **Swap Ctrl ↔ Cmd** if desired.
 3. Move your cursor past the chosen screen edge to control the other machine!
 
@@ -78,6 +79,8 @@ If you prefer running from a terminal without the GUI window:
 | `--master` | Listen for a client and capture local input at `--edge`. |
 | `--client [ip\|auto]` | Connect to Master (auto-discovers on LAN if omitted or `auto`). |
 | `--edge left\|right\|top\|bottom` | Screen edge on Master that switches to Client (default: `right`). |
+| `--offset <-100..100>` | Alignment offset % along the shared edge from center (default: `0`). |
+| `--scale <50..200>` | Client relative display scale % (default: `100`). |
 | `--port <port>` | TCP/UDP port (default: `24800`). |
 | `--secret <psk>` | Pre-shared key for LAN authentication (default: `crossmouse`). |
 | `--swap-cmd-ctrl` | Swap `Ctrl` and `Cmd/Win` modifiers between macOS and Windows. |

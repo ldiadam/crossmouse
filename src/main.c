@@ -19,6 +19,8 @@ static void print_usage(const char *prog) {
         "  %s --client [ip|auto] [options]     Run Client in CLI mode\n\n"
         "Options:\n"
         "  --edge left|right|top|bottom   Screen edge to switch to Client (default: right)\n"
+        "  --offset <-100..100>           Edge alignment offset %% from center (default: 0)\n"
+        "  --scale <50..200>              Client relative display scale %% (default: 100)\n"
         "  --port <port>                  TCP/UDP port (default: %d)\n"
         "  --secret <psk>                 Pre-shared key (default: crossmouse)\n"
         "  --swap-cmd-ctrl                Swap Ctrl and Win/Cmd keys\n"
@@ -52,6 +54,10 @@ static bool parse_args(int argc, char **argv, cm_config_t *cfg, bool *want_help)
             cfg->port = (uint16_t)atoi(argv[++i]);
         } else if (strcmp(argv[i], "--edge") == 0 && i + 1 < argc) {
             cfg->edge = parse_edge(argv[++i]);
+        } else if (strcmp(argv[i], "--offset") == 0 && i + 1 < argc) {
+            cfg->edge_offset = cm_layout_clamp_i(atoi(argv[++i]), -100, 100);
+        } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
+            cfg->client_scale = cm_layout_clamp_i(atoi(argv[++i]), 50, 200);
         } else if (strcmp(argv[i], "--secret") == 0 && i + 1 < argc) {
             snprintf(cfg->secret, sizeof(cfg->secret), "%s", argv[++i]);
         } else if (strcmp(argv[i], "--swap-cmd-ctrl") == 0) {

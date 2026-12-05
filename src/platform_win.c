@@ -414,7 +414,11 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
 
 static struct {
     cm_socket_t sock;
-    cm_edge_t edge;
+    volatile LONG edge;
+    volatile LONG edge_offset;
+    volatile LONG client_scale;
+    volatile LONG peer_w;
+    volatile LONG peer_h;
     bool swap_cmd_ctrl;
     volatile LONG focused_on_client;
     int screen_w;
@@ -426,34 +430,64 @@ static struct {
     HHOOK kbd_hook;
 } g_master;
 
-static bool master_hit_edge(POINT pt, int32_t *out_norm) {
-    switch (g_master.edge) {
-        case CM_EDGE_RIGHT:
-            if (pt.x >= g_master.screen_w - 1) {
-                *out_norm = px_to_norm(pt.y, g_master.screen_h);
-                return true;
-            }
-            break;
-        case CM_EDGE_LEFT:
-            if (pt.x <= 0) {
-                *out_norm = px_to_norm(pt.y, g_master.screen_h);
-                return true;
-            }
-            break;
-        case CM_EDGE_BOTTOM:
-            if (pt.y >= g_master.screen_h - 1) {
-                *out_norm = px_to_norm(pt.x, g_master.screen_w);
-                return true;
-            }
-            break;
-        case CM_EDGE_TOP:
-            if (pt.y <= 0) {
-                *out_norm = px_to_norm(pt.x, g_master.screen_w);
-                return true;
-            }
-            break;
+static cm_layout_t master_get_layout(void) {
+    cm_layout_t l = {
+        .edge = (cm_edge_t)InterlockedCompareExchange(&g_master.edge, 0, 0),
+        .edge_offset = (int)InterlockedCompareExchange(&g_master.edge_offset, 0, 0),
+        .client_scale = (int)InterlockedCompareExchange(&g_master.client_scale, 0, 0)
+    };
+    cm_layout_normalize(&l);
+    return l;
+}
+
+bool cm_platform_get_peer_screen_size(int *width, int *height) {
+    int pw = (int)InterlockedCompareExchange(&g_master.peer_w, 0, 0);
+    int ph = (int)InterlockedCompareExchange(&g_master.peer_h, 0, 0);
+    if (pw > 0 && ph > 0) {
+        if (width) *width = pw;
+        if (height) *height = ph;
+        return true;
     }
     return false;
+}
+
+void cm_platform_update_master_layout(const cm_layout_t *layout) {
+    if (!layout) return;
+    cm_layout_t l = *layout;
+    cm_layout_normalize(&l);
+    InterlockedExchange(&g_master.edge, (LONG)l.edge);
+    InterlockedExchange(&g_master.edge_offset, (LONG)l.edge_offset);
+    InterlockedExchange(&g_master.client_scale, (LONG)l.client_scale);
+}
+
+static bool master_hit_edge(POINT pt, cm_edge_t *out_edge, int32_t *out_norm) {
+    cm_layout_t l = master_get_layout();
+    int pw = (int)InterlockedCompareExchange(&g_master.peer_w, 0, 0);
+    int ph = (int)InterlockedCompareExchange(&g_master.peer_h, 0, 0);
+    bool hit = false;
+    int pos = 0;
+
+    switch (l.edge) {
+        case CM_EDGE_RIGHT:
+            if (pt.x >= g_master.screen_w - 1) { hit = true; pos = pt.y; }
+            break;
+        case CM_EDGE_LEFT:
+            if (pt.x <= 0) { hit = true; pos = pt.y; }
+            break;
+        case CM_EDGE_BOTTOM:
+            if (pt.y >= g_master.screen_h - 1) { hit = true; pos = pt.x; }
+            break;
+        case CM_EDGE_TOP:
+            if (pt.y <= 0) { hit = true; pos = pt.x; }
+            break;
+    }
+
+    if (!hit) return false;
+    if (!cm_layout_master_to_client_norm(&l, g_master.screen_w, g_master.screen_h, pw, ph, pos, out_norm)) {
+        return false;
+    }
+    if (out_edge) *out_edge = l.edge;
+    return true;
 }
 
 static LRESULT CALLBACK low_level_mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
@@ -468,13 +502,14 @@ static LRESULT CALLBACK low_level_mouse_proc(int nCode, WPARAM wParam, LPARAM lP
 
     if (!InterlockedCompareExchange(&g_master.focused_on_client, 0, 0)) {
         if (wParam == WM_MOUSEMOVE) {
+            cm_edge_t hit_edge = CM_EDGE_RIGHT;
             int32_t norm = 0;
-            if (master_hit_edge(info->pt, &norm)) {
+            if (master_hit_edge(info->pt, &hit_edge, &norm)) {
                 InterlockedExchange(&g_master.focused_on_client, 1);
                 SetCursorPos(g_master.center_x, g_master.center_y);
                 cm_event_t evt = {
                     .type = CM_EVT_FOCUS,
-                    .code = (uint16_t)g_master.edge,
+                    .code = (uint16_t)hit_edge,
                     .x = 1,
                     .y = norm
                 };
@@ -593,6 +628,11 @@ static DWORD WINAPI master_recv_thread(LPVOID arg) {
     while (cm_recv_event(g_master.sock, &evt)) {
         if (evt.type == CM_EVT_FOCUS && evt.x == 0) {
             PostThreadMessageW(g_master.main_thread_id, WM_APP_RETURN_FOCUS, (WPARAM)evt.y, 0);
+        } else if (evt.type == CM_EVT_SCREEN_INFO && evt.x > 0 && evt.y > 0) {
+            InterlockedExchange(&g_master.peer_w, (LONG)evt.x);
+            InterlockedExchange(&g_master.peer_h, (LONG)evt.y);
+            printf("[master] Client screen: %dx%d\n", evt.x, evt.y);
+            fflush(stdout);
         } else if (evt.type == CM_EVT_CLIPBOARD && evt.x > 0) {
             char *clip = NULL;
             if (cm_recv_clipboard(g_master.sock, (uint32_t)evt.x, &clip) && clip) {
@@ -606,10 +646,16 @@ static DWORD WINAPI master_recv_thread(LPVOID arg) {
     return 0;
 }
 
-void cm_platform_run_master(cm_socket_t sock, cm_edge_t edge, bool swap_cmd_ctrl) {
+void cm_platform_run_master(cm_socket_t sock, const cm_layout_t *layout, bool swap_cmd_ctrl) {
     ZeroMemory(&g_master, sizeof(g_master));
     g_master.sock = sock;
-    g_master.edge = edge;
+    cm_layout_t l = *layout;
+    cm_layout_normalize(&l);
+    InterlockedExchange(&g_master.edge, (LONG)l.edge);
+    InterlockedExchange(&g_master.edge_offset, (LONG)l.edge_offset);
+    InterlockedExchange(&g_master.client_scale, (LONG)l.client_scale);
+    InterlockedExchange(&g_master.peer_w, 0);
+    InterlockedExchange(&g_master.peer_h, 0);
     g_master.swap_cmd_ctrl = swap_cmd_ctrl;
     cm_platform_get_screen_size(&g_master.screen_w, &g_master.screen_h);
     g_master.center_x = g_master.screen_w / 2;
@@ -634,23 +680,28 @@ void cm_platform_run_master(cm_socket_t sock, cm_edge_t edge, bool swap_cmd_ctrl
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
         if (msg.message == WM_APP_RETURN_FOCUS) {
             int32_t norm = (int32_t)msg.wParam;
+            cm_layout_t cur_l = master_get_layout();
+            int pw = (int)InterlockedCompareExchange(&g_master.peer_w, 0, 0);
+            int ph = (int)InterlockedCompareExchange(&g_master.peer_h, 0, 0);
+            int32_t mapped = cm_layout_client_norm_to_master_px(
+                &cur_l, g_master.screen_w, g_master.screen_h, pw, ph, norm);
             int32_t rx = g_master.center_x;
             int32_t ry = g_master.center_y;
-            switch (g_master.edge) {
+            switch (cur_l.edge) {
                 case CM_EDGE_RIGHT:
                     rx = g_master.screen_w - 4;
-                    ry = norm_to_px(norm, g_master.screen_h);
+                    ry = mapped;
                     break;
                 case CM_EDGE_LEFT:
                     rx = 3;
-                    ry = norm_to_px(norm, g_master.screen_h);
+                    ry = mapped;
                     break;
                 case CM_EDGE_BOTTOM:
-                    rx = norm_to_px(norm, g_master.screen_w);
+                    rx = mapped;
                     ry = g_master.screen_h - 4;
                     break;
                 case CM_EDGE_TOP:
-                    rx = norm_to_px(norm, g_master.screen_w);
+                    rx = mapped;
                     ry = 3;
                     break;
             }
@@ -666,6 +717,8 @@ void cm_platform_run_master(cm_socket_t sock, cm_edge_t edge, bool swap_cmd_ctrl
     UnhookWindowsHookEx(g_master.mouse_hook);
     UnhookWindowsHookEx(g_master.kbd_hook);
     g_master.main_thread_id = 0;
+    InterlockedExchange(&g_master.peer_w, 0);
+    InterlockedExchange(&g_master.peer_h, 0);
     if (recv_thread) {
         WaitForSingleObject(recv_thread, 1000);
         CloseHandle(recv_thread);

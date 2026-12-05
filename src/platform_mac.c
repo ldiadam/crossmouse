@@ -506,7 +506,11 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
 
 static struct {
     cm_socket_t sock;
-    cm_edge_t edge;
+    atomic_int edge;
+    atomic_int edge_offset;
+    atomic_int client_scale;
+    atomic_int peer_w;
+    atomic_int peer_h;
     bool swap_cmd_ctrl;
     atomic_bool focused_on_client;
     atomic_int skip_warp_moves;
@@ -516,34 +520,64 @@ static struct {
     CFRunLoopRef run_loop;
 } g_master;
 
-static bool master_hit_edge(CGPoint pt, int32_t *out_norm) {
-    switch (g_master.edge) {
-        case CM_EDGE_RIGHT:
-            if ((int)pt.x >= g_master.screen_w - 1) {
-                *out_norm = px_to_norm((int32_t)pt.y, g_master.screen_h);
-                return true;
-            }
-            break;
-        case CM_EDGE_LEFT:
-            if ((int)pt.x <= 0) {
-                *out_norm = px_to_norm((int32_t)pt.y, g_master.screen_h);
-                return true;
-            }
-            break;
-        case CM_EDGE_BOTTOM:
-            if ((int)pt.y >= g_master.screen_h - 1) {
-                *out_norm = px_to_norm((int32_t)pt.x, g_master.screen_w);
-                return true;
-            }
-            break;
-        case CM_EDGE_TOP:
-            if ((int)pt.y <= 0) {
-                *out_norm = px_to_norm((int32_t)pt.x, g_master.screen_w);
-                return true;
-            }
-            break;
+static cm_layout_t master_get_layout(void) {
+    cm_layout_t l = {
+        .edge = (cm_edge_t)atomic_load(&g_master.edge),
+        .edge_offset = atomic_load(&g_master.edge_offset),
+        .client_scale = atomic_load(&g_master.client_scale)
+    };
+    cm_layout_normalize(&l);
+    return l;
+}
+
+bool cm_platform_get_peer_screen_size(int *width, int *height) {
+    int pw = atomic_load(&g_master.peer_w);
+    int ph = atomic_load(&g_master.peer_h);
+    if (pw > 0 && ph > 0) {
+        if (width) *width = pw;
+        if (height) *height = ph;
+        return true;
     }
     return false;
+}
+
+void cm_platform_update_master_layout(const cm_layout_t *layout) {
+    if (!layout) return;
+    cm_layout_t l = *layout;
+    cm_layout_normalize(&l);
+    atomic_store(&g_master.edge, (int)l.edge);
+    atomic_store(&g_master.edge_offset, l.edge_offset);
+    atomic_store(&g_master.client_scale, l.client_scale);
+}
+
+static bool master_hit_edge(CGPoint pt, cm_edge_t *out_edge, int32_t *out_norm) {
+    cm_layout_t l = master_get_layout();
+    int pw = atomic_load(&g_master.peer_w);
+    int ph = atomic_load(&g_master.peer_h);
+    bool hit = false;
+    int pos = 0;
+
+    switch (l.edge) {
+        case CM_EDGE_RIGHT:
+            if ((int)pt.x >= g_master.screen_w - 1) { hit = true; pos = (int)pt.y; }
+            break;
+        case CM_EDGE_LEFT:
+            if ((int)pt.x <= 0) { hit = true; pos = (int)pt.y; }
+            break;
+        case CM_EDGE_BOTTOM:
+            if ((int)pt.y >= g_master.screen_h - 1) { hit = true; pos = (int)pt.x; }
+            break;
+        case CM_EDGE_TOP:
+            if ((int)pt.y <= 0) { hit = true; pos = (int)pt.x; }
+            break;
+    }
+
+    if (!hit) return false;
+    if (!cm_layout_master_to_client_norm(&l, g_master.screen_w, g_master.screen_h, pw, ph, pos, out_norm)) {
+        return false;
+    }
+    if (out_edge) *out_edge = l.edge;
+    return true;
 }
 
 static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon) {
@@ -561,8 +595,9 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
         if (type == kCGEventMouseMoved || type == kCGEventLeftMouseDragged ||
             type == kCGEventRightMouseDragged || type == kCGEventOtherMouseDragged) {
             CGPoint pt = CGEventGetLocation(event);
+            cm_edge_t hit_edge = CM_EDGE_RIGHT;
             int32_t norm = 0;
-            if (master_hit_edge(pt, &norm)) {
+            if (master_hit_edge(pt, &hit_edge, &norm)) {
                 atomic_store(&g_master.focused_on_client, true);
                 atomic_store(&g_master.skip_warp_moves, 1);
                 CGAssociateMouseAndMouseCursorPosition(false);
@@ -570,7 +605,7 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
                 CGWarpMouseCursorPosition(CGPointMake((CGFloat)(g_master.screen_w - 1), (CGFloat)(g_master.screen_h - 1)));
                 cm_event_t evt = {
                     .type = CM_EVT_FOCUS,
-                    .code = (uint16_t)g_master.edge,
+                    .code = (uint16_t)hit_edge,
                     .x = 1,
                     .y = norm
                 };
@@ -694,23 +729,28 @@ static void *master_recv_thread(void *arg) {
     cm_event_t evt;
     while (cm_recv_event(g_master.sock, &evt)) {
         if (evt.type == CM_EVT_FOCUS && evt.x == 0) {
+            cm_layout_t cur_l = master_get_layout();
+            int pw = atomic_load(&g_master.peer_w);
+            int ph = atomic_load(&g_master.peer_h);
+            int32_t mapped = cm_layout_client_norm_to_master_px(
+                &cur_l, g_master.screen_w, g_master.screen_h, pw, ph, evt.y);
             int32_t rx = g_master.screen_w / 2;
             int32_t ry = g_master.screen_h / 2;
-            switch (g_master.edge) {
+            switch (cur_l.edge) {
                 case CM_EDGE_RIGHT:
                     rx = g_master.screen_w - 4;
-                    ry = norm_to_px(evt.y, g_master.screen_h);
+                    ry = mapped;
                     break;
                 case CM_EDGE_LEFT:
                     rx = 3;
-                    ry = norm_to_px(evt.y, g_master.screen_h);
+                    ry = mapped;
                     break;
                 case CM_EDGE_BOTTOM:
-                    rx = norm_to_px(evt.y, g_master.screen_w);
+                    rx = mapped;
                     ry = g_master.screen_h - 4;
                     break;
                 case CM_EDGE_TOP:
-                    rx = norm_to_px(evt.y, g_master.screen_w);
+                    rx = mapped;
                     ry = 3;
                     break;
             }
@@ -719,6 +759,11 @@ static void *master_recv_thread(void *arg) {
             CGWarpMouseCursorPosition(CGPointMake((CGFloat)rx, (CGFloat)ry));
             atomic_store(&g_master.focused_on_client, false);
             printf("[master] Focus <- Master\n");
+            fflush(stdout);
+        } else if (evt.type == CM_EVT_SCREEN_INFO && evt.x > 0 && evt.y > 0) {
+            atomic_store(&g_master.peer_w, evt.x);
+            atomic_store(&g_master.peer_h, evt.y);
+            printf("[master] Client screen: %dx%d\n", evt.x, evt.y);
             fflush(stdout);
         } else if (evt.type == CM_EVT_CLIPBOARD && evt.x > 0) {
             char *clip = NULL;
@@ -738,9 +783,15 @@ static void *master_recv_thread(void *arg) {
     return NULL;
 }
 
-void cm_platform_run_master(cm_socket_t sock, cm_edge_t edge, bool swap_cmd_ctrl) {
+void cm_platform_run_master(cm_socket_t sock, const cm_layout_t *layout, bool swap_cmd_ctrl) {
     g_master.sock = sock;
-    g_master.edge = edge;
+    cm_layout_t l = *layout;
+    cm_layout_normalize(&l);
+    atomic_store(&g_master.edge, (int)l.edge);
+    atomic_store(&g_master.edge_offset, l.edge_offset);
+    atomic_store(&g_master.client_scale, l.client_scale);
+    atomic_store(&g_master.peer_w, 0);
+    atomic_store(&g_master.peer_h, 0);
     g_master.swap_cmd_ctrl = swap_cmd_ctrl;
     atomic_store(&g_master.focused_on_client, false);
     cm_platform_get_screen_size(&g_master.screen_w, &g_master.screen_h);
@@ -794,6 +845,8 @@ void cm_platform_run_master(cm_socket_t sock, cm_edge_t edge, bool swap_cmd_ctrl
     CFRelease(g_master.tap);
     g_master.tap = NULL;
     g_master.run_loop = NULL;
+    atomic_store(&g_master.peer_w, 0);
+    atomic_store(&g_master.peer_h, 0);
     pthread_join(recv_tid, NULL);
 }
 
