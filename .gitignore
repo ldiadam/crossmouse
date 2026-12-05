@@ -4,6 +4,7 @@ crossmouse.exe
 CrossMouse.app/
 *.o
 *.obj
+*.obj
 *.log
 
 # OS / Editor

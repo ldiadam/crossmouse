@@ -83,11 +83,44 @@ static cm_config_t g_ui_cfg;
     [NSApp terminate:nil];
 }
 
+- (NSImage *)createMenuBarIcon {
+    NSSize size = NSMakeSize(18, 18);
+    NSImage *img = [NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
+        (void)dstRect;
+        [[NSColor blackColor] setStroke];
+        [[NSColor blackColor] setFill];
+
+        NSBezierPath *left = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1.5, 4.0, 6.0, 10.0)
+                                                             xRadius:1.4 yRadius:1.4];
+        left.lineWidth = 1.4;
+        [left stroke];
+
+        NSBezierPath *right = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(10.5, 4.0, 6.0, 10.0)
+                                                              xRadius:1.4 yRadius:1.4];
+        right.lineWidth = 1.4;
+        [right stroke];
+
+        NSBezierPath *cursor = [NSBezierPath bezierPath];
+        [cursor moveToPoint:NSMakePoint(7.0, 11.5)];
+        [cursor lineToPoint:NSMakePoint(12.2, 8.2)];
+        [cursor lineToPoint:NSMakePoint(9.6, 7.6)];
+        [cursor lineToPoint:NSMakePoint(10.8, 5.2)];
+        [cursor lineToPoint:NSMakePoint(9.5, 4.6)];
+        [cursor lineToPoint:NSMakePoint(8.3, 7.0)];
+        [cursor lineToPoint:NSMakePoint(6.7, 5.6)];
+        [cursor closePath];
+        [cursor fill];
+        return YES;
+    }];
+    img.template = YES;
+    return img;
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
 
     self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
-    self.statusItem.button.title = @"CM";
+    self.statusItem.button.image = [self createMenuBarIcon];
     self.statusItem.button.toolTip = @"CrossMouse";
 
     NSMenu *menu = [[NSMenu alloc] init];

@@ -173,7 +173,10 @@ int cm_ui_run(cm_config_t *initial_cfg) {
     g_nid.uID = 1;
     g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     g_nid.uCallbackMessage = WM_TRAY_ICON;
-    g_nid.hIcon = LoadIconW(NULL, MAKEINTRESOURCEW(32512));
+    g_nid.hIcon = LoadIconW(hinst, MAKEINTRESOURCEW(1));
+    if (!g_nid.hIcon) {
+        g_nid.hIcon = LoadIconW(NULL, MAKEINTRESOURCEW(32512));
+    }
     wcscpy(g_nid.szTip, L"CrossMouse");
     Shell_NotifyIconW(NIM_ADD, &g_nid);
 
