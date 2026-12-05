@@ -1,0 +1,597 @@
+#ifdef __APPLE__
+
+#include "platform.h"
+#include "keymap.h"
+
+#include <ApplicationServices/ApplicationServices.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdio.h>
+
+typedef struct {
+    cm_key_t cm;
+    CGKeyCode vk;
+} mac_key_entry_t;
+
+static const mac_key_entry_t g_mac_keymap[] = {
+    { CM_KEY_A, 0x00 }, { CM_KEY_S, 0x01 }, { CM_KEY_D, 0x02 }, { CM_KEY_F, 0x03 },
+    { CM_KEY_H, 0x04 }, { CM_KEY_G, 0x05 }, { CM_KEY_Z, 0x06 }, { CM_KEY_X, 0x07 },
+    { CM_KEY_C, 0x08 }, { CM_KEY_V, 0x09 }, { CM_KEY_B, 0x0B }, { CM_KEY_Q, 0x0C },
+    { CM_KEY_W, 0x0D }, { CM_KEY_E, 0x0E }, { CM_KEY_R, 0x0F }, { CM_KEY_Y, 0x10 },
+    { CM_KEY_T, 0x11 },
+
+    { CM_KEY_1, 0x12 }, { CM_KEY_2, 0x13 }, { CM_KEY_3, 0x14 }, { CM_KEY_4, 0x15 },
+    { CM_KEY_6, 0x16 }, { CM_KEY_5, 0x17 }, { CM_KEY_EQUAL, 0x18 }, { CM_KEY_9, 0x19 },
+    { CM_KEY_7, 0x1A }, { CM_KEY_MINUS, 0x1B }, { CM_KEY_8, 0x1C }, { CM_KEY_0, 0x1D },
+
+    { CM_KEY_RBRACKET,   0x1E }, { CM_KEY_O, 0x1F }, { CM_KEY_U, 0x20 },
+    { CM_KEY_LBRACKET,   0x21 }, { CM_KEY_I, 0x22 }, { CM_KEY_P, 0x23 },
+    { CM_KEY_ENTER,      0x24 }, { CM_KEY_L, 0x25 }, { CM_KEY_J, 0x26 },
+    { CM_KEY_APOSTROPHE, 0x27 }, { CM_KEY_K, 0x28 }, { CM_KEY_SEMICOLON, 0x29 },
+    { CM_KEY_BACKSLASH,  0x2A }, { CM_KEY_COMMA, 0x2B }, { CM_KEY_SLASH, 0x2C },
+    { CM_KEY_N,          0x2D }, { CM_KEY_M, 0x2E }, { CM_KEY_DOT, 0x2F },
+    { CM_KEY_TAB,        0x30 }, { CM_KEY_SPACE, 0x31 }, { CM_KEY_GRAVE, 0x32 },
+    { CM_KEY_BACKSPACE,  0x33 }, { CM_KEY_ESC, 0x35 },
+
+    { CM_KEY_RSUPER,   0x36 }, { CM_KEY_LSUPER,   0x37 },
+    { CM_KEY_LSHIFT,   0x38 }, { CM_KEY_CAPSLOCK, 0x39 },
+    { CM_KEY_LALT,     0x3A }, { CM_KEY_LCTRL,    0x3B },
+    { CM_KEY_RSHIFT,   0x3C }, { CM_KEY_RALT,     0x3D },
+    { CM_KEY_RCTRL,    0x3E },
+
+    { CM_KEY_F1,  0x7A }, { CM_KEY_F2,  0x78 }, { CM_KEY_F3,  0x63 }, { CM_KEY_F4,  0x76 },
+    { CM_KEY_F5,  0x60 }, { CM_KEY_F6,  0x61 }, { CM_KEY_F7,  0x62 }, { CM_KEY_F8,  0x64 },
+    { CM_KEY_F9,  0x65 }, { CM_KEY_F10, 0x6D }, { CM_KEY_F11, 0x67 }, { CM_KEY_F12, 0x6F },
+
+    { CM_KEY_HOME,     0x73 }, { CM_KEY_PAGEUP,   0x74 }, { CM_KEY_DELETE, 0x75 },
+    { CM_KEY_END,      0x77 }, { CM_KEY_PAGEDOWN, 0x79 },
+    { CM_KEY_LEFT,     0x7B }, { CM_KEY_RIGHT,    0x7C },
+    { CM_KEY_DOWN,     0x7D }, { CM_KEY_UP,       0x7E }
+};
+
+static bool find_mac_vk(uint16_t cm, CGKeyCode *out_vk) {
+    size_t count = sizeof(g_mac_keymap) / sizeof(g_mac_keymap[0]);
+    for (size_t i = 0; i < count; i++) {
+        if ((uint16_t)g_mac_keymap[i].cm == cm) {
+            *out_vk = g_mac_keymap[i].vk;
+            return true;
+        }
+    }
+    return false;
+}
+
+static cm_key_t mac_vk_to_cm(CGKeyCode vk) {
+    size_t count = sizeof(g_mac_keymap) / sizeof(g_mac_keymap[0]);
+    for (size_t i = 0; i < count; i++) {
+        if (g_mac_keymap[i].vk == vk) {
+            return g_mac_keymap[i].cm;
+        }
+    }
+    return CM_KEY_NONE;
+}
+
+static int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+static int32_t norm_to_px(int32_t norm, int size) {
+    if (size <= 1) return 0;
+    int32_t px = (int32_t)(((int64_t)clamp_i32(norm, 0, 65535) * (size - 1)) / 65535);
+    return clamp_i32(px, 0, size - 1);
+}
+
+static int32_t px_to_norm(int32_t px, int size) {
+    if (size <= 1) return 0;
+    return clamp_i32((int32_t)(((int64_t)clamp_i32(px, 0, size - 1) * 65535) / (size - 1)), 0, 65535);
+}
+
+/* ---------------- Client State ---------------- */
+
+static struct {
+    int screen_w;
+    int screen_h;
+    int32_t cur_x;
+    int32_t cur_y;
+    cm_edge_t return_edge;
+    bool swap_cmd_ctrl;
+    bool btn_left;
+    bool btn_right;
+    bool btn_middle;
+    CGEventFlags mod_flags;
+} g_client;
+
+bool cm_platform_init(void) {
+    return true;
+}
+
+void cm_platform_shutdown(void) {
+}
+
+bool cm_platform_get_screen_size(int *width, int *height) {
+    CGDirectDisplayID main_display = CGMainDisplayID();
+    if (width) {
+        *width = (int)CGDisplayPixelsWide(main_display);
+    }
+    if (height) {
+        *height = (int)CGDisplayPixelsHigh(main_display);
+    }
+    return true;
+}
+
+void cm_platform_client_reset(bool swap_cmd_ctrl) {
+    cm_platform_get_screen_size(&g_client.screen_w, &g_client.screen_h);
+    g_client.cur_x = g_client.screen_w / 2;
+    g_client.cur_y = g_client.screen_h / 2;
+    g_client.return_edge = CM_EDGE_LEFT;
+    g_client.swap_cmd_ctrl = swap_cmd_ctrl;
+    g_client.btn_left = false;
+    g_client.btn_right = false;
+    g_client.btn_middle = false;
+    g_client.mod_flags = 0;
+}
+
+static void mac_post_mouse_move(int32_t x, int32_t y) {
+    CGEventType type = kCGEventMouseMoved;
+    CGMouseButton btn = kCGMouseButtonLeft;
+    if (g_client.btn_left) {
+        type = kCGEventLeftMouseDragged;
+        btn = kCGMouseButtonLeft;
+    } else if (g_client.btn_right) {
+        type = kCGEventRightMouseDragged;
+        btn = kCGMouseButtonRight;
+    } else if (g_client.btn_middle) {
+        type = kCGEventOtherMouseDragged;
+        btn = kCGMouseButtonCenter;
+    }
+
+    CGEventRef ev = CGEventCreateMouseEvent(NULL, type, CGPointMake((CGFloat)x, (CGFloat)y), btn);
+    if (ev) {
+        CGEventSetFlags(ev, g_client.mod_flags);
+        CGEventPost(kCGHIDEventTap, ev);
+        CFRelease(ev);
+    }
+}
+
+static void update_mod_flag(uint16_t code, bool down) {
+    CGEventFlags mask = 0;
+    switch (code) {
+        case CM_KEY_LSHIFT:
+        case CM_KEY_RSHIFT:
+            mask = kCGEventFlagMaskShift;
+            break;
+        case CM_KEY_LCTRL:
+        case CM_KEY_RCTRL:
+            mask = kCGEventFlagMaskControl;
+            break;
+        case CM_KEY_LALT:
+        case CM_KEY_RALT:
+            mask = kCGEventFlagMaskAlternate;
+            break;
+        case CM_KEY_LSUPER:
+        case CM_KEY_RSUPER:
+            mask = kCGEventFlagMaskCommand;
+            break;
+        default:
+            return;
+    }
+    if (down) {
+        g_client.mod_flags |= mask;
+    } else {
+        g_client.mod_flags &= ~mask;
+    }
+}
+
+void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
+    if (g_client.screen_w <= 0 || g_client.screen_h <= 0) {
+        cm_platform_get_screen_size(&g_client.screen_w, &g_client.screen_h);
+    }
+
+    switch (evt->type) {
+        case CM_EVT_FOCUS: {
+            if (evt->x == 1) {
+                switch ((cm_edge_t)evt->code) {
+                    case CM_EDGE_RIGHT:
+                        g_client.return_edge = CM_EDGE_LEFT;
+                        g_client.cur_x = 2;
+                        g_client.cur_y = norm_to_px(evt->y, g_client.screen_h);
+                        break;
+                    case CM_EDGE_LEFT:
+                        g_client.return_edge = CM_EDGE_RIGHT;
+                        g_client.cur_x = g_client.screen_w - 3;
+                        g_client.cur_y = norm_to_px(evt->y, g_client.screen_h);
+                        break;
+                    case CM_EDGE_BOTTOM:
+                        g_client.return_edge = CM_EDGE_TOP;
+                        g_client.cur_x = norm_to_px(evt->y, g_client.screen_w);
+                        g_client.cur_y = 2;
+                        break;
+                    case CM_EDGE_TOP:
+                        g_client.return_edge = CM_EDGE_BOTTOM;
+                        g_client.cur_x = norm_to_px(evt->y, g_client.screen_w);
+                        g_client.cur_y = g_client.screen_h - 3;
+                        break;
+                }
+                CGWarpMouseCursorPosition(CGPointMake((CGFloat)g_client.cur_x, (CGFloat)g_client.cur_y));
+                mac_post_mouse_move(g_client.cur_x, g_client.cur_y);
+            }
+            break;
+        }
+        case CM_EVT_MOUSE_MOVE: {
+            g_client.cur_x += evt->x;
+            g_client.cur_y += evt->y;
+
+            bool leave = false;
+            int32_t norm = 0;
+            if (g_client.return_edge == CM_EDGE_LEFT && g_client.cur_x < 0) {
+                leave = true;
+                norm = px_to_norm(g_client.cur_y, g_client.screen_h);
+            } else if (g_client.return_edge == CM_EDGE_RIGHT && g_client.cur_x >= g_client.screen_w) {
+                leave = true;
+                norm = px_to_norm(g_client.cur_y, g_client.screen_h);
+            } else if (g_client.return_edge == CM_EDGE_TOP && g_client.cur_y < 0) {
+                leave = true;
+                norm = px_to_norm(g_client.cur_x, g_client.screen_w);
+            } else if (g_client.return_edge == CM_EDGE_BOTTOM && g_client.cur_y >= g_client.screen_h) {
+                leave = true;
+                norm = px_to_norm(g_client.cur_x, g_client.screen_w);
+            }
+
+            g_client.cur_x = clamp_i32(g_client.cur_x, 0, g_client.screen_w - 1);
+            g_client.cur_y = clamp_i32(g_client.cur_y, 0, g_client.screen_h - 1);
+            mac_post_mouse_move(g_client.cur_x, g_client.cur_y);
+
+            if (leave) {
+                cm_event_t ret = {
+                    .type = CM_EVT_FOCUS,
+                    .code = (uint16_t)g_client.return_edge,
+                    .x = 0,
+                    .y = norm
+                };
+                cm_send_event(sock, &ret);
+            }
+            break;
+        }
+        case CM_EVT_MOUSE_BTN: {
+            bool down = (evt->x != 0);
+            CGEventType type = kCGEventNull;
+            CGMouseButton btn = kCGMouseButtonLeft;
+            int64_t btn_num = 0;
+
+            switch ((cm_mouse_btn_t)evt->code) {
+                case CM_BTN_LEFT:
+                    g_client.btn_left = down;
+                    type = down ? kCGEventLeftMouseDown : kCGEventLeftMouseUp;
+                    btn = kCGMouseButtonLeft;
+                    break;
+                case CM_BTN_RIGHT:
+                    g_client.btn_right = down;
+                    type = down ? kCGEventRightMouseDown : kCGEventRightMouseUp;
+                    btn = kCGMouseButtonRight;
+                    break;
+                case CM_BTN_MIDDLE:
+                    g_client.btn_middle = down;
+                    type = down ? kCGEventOtherMouseDown : kCGEventOtherMouseUp;
+                    btn = kCGMouseButtonCenter;
+                    btn_num = 2;
+                    break;
+                case CM_BTN_X1:
+                    type = down ? kCGEventOtherMouseDown : kCGEventOtherMouseUp;
+                    btn = (CGMouseButton)3;
+                    btn_num = 3;
+                    break;
+                case CM_BTN_X2:
+                    type = down ? kCGEventOtherMouseDown : kCGEventOtherMouseUp;
+                    btn = (CGMouseButton)4;
+                    btn_num = 4;
+                    break;
+            }
+            if (type != kCGEventNull) {
+                CGEventRef ev = CGEventCreateMouseEvent(
+                    NULL, type, CGPointMake((CGFloat)g_client.cur_x, (CGFloat)g_client.cur_y), btn);
+                if (ev) {
+                    if (btn_num >= 2) {
+                        CGEventSetIntegerValueField(ev, kCGMouseEventButtonNumber, btn_num);
+                    }
+                    CGEventSetFlags(ev, g_client.mod_flags);
+                    CGEventPost(kCGHIDEventTap, ev);
+                    CFRelease(ev);
+                }
+            }
+            break;
+        }
+        case CM_EVT_MOUSE_WHEEL: {
+            int32_t dy = evt->y / 4;
+            int32_t dx = -(evt->x / 4);
+            CGEventRef ev = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, dy, dx);
+            if (ev) {
+                CGEventPost(kCGHIDEventTap, ev);
+                CFRelease(ev);
+            }
+            break;
+        }
+        case CM_EVT_KEY: {
+            uint16_t code = cm_key_apply_swap(evt->code, g_client.swap_cmd_ctrl);
+            bool down = (evt->x != 0);
+            update_mod_flag(code, down);
+
+            CGKeyCode vk = 0;
+            if (!find_mac_vk(code, &vk)) break;
+
+            CGEventRef ev = CGEventCreateKeyboardEvent(NULL, vk, down);
+            if (ev) {
+                CGEventSetFlags(ev, g_client.mod_flags);
+                CGEventPost(kCGHIDEventTap, ev);
+                CFRelease(ev);
+            }
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+/* ---------------- Master State ---------------- */
+
+static struct {
+    cm_socket_t sock;
+    cm_edge_t edge;
+    bool swap_cmd_ctrl;
+    atomic_bool focused_on_client;
+    int screen_w;
+    int screen_h;
+    CFMachPortRef tap;
+    CFRunLoopRef run_loop;
+} g_master;
+
+static bool master_hit_edge(CGPoint pt, int32_t *out_norm) {
+    switch (g_master.edge) {
+        case CM_EDGE_RIGHT:
+            if ((int)pt.x >= g_master.screen_w - 1) {
+                *out_norm = px_to_norm((int32_t)pt.y, g_master.screen_h);
+                return true;
+            }
+            break;
+        case CM_EDGE_LEFT:
+            if ((int)pt.x <= 0) {
+                *out_norm = px_to_norm((int32_t)pt.y, g_master.screen_h);
+                return true;
+            }
+            break;
+        case CM_EDGE_BOTTOM:
+            if ((int)pt.y >= g_master.screen_h - 1) {
+                *out_norm = px_to_norm((int32_t)pt.x, g_master.screen_w);
+                return true;
+            }
+            break;
+        case CM_EDGE_TOP:
+            if ((int)pt.y <= 0) {
+                *out_norm = px_to_norm((int32_t)pt.x, g_master.screen_w);
+                return true;
+            }
+            break;
+    }
+    return false;
+}
+
+static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon) {
+    (void)proxy;
+    (void)refcon;
+
+    if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
+        if (g_master.tap) {
+            CGEventTapEnable(g_master.tap, true);
+        }
+        return event;
+    }
+
+    if (!atomic_load(&g_master.focused_on_client)) {
+        if (type == kCGEventMouseMoved || type == kCGEventLeftMouseDragged ||
+            type == kCGEventRightMouseDragged || type == kCGEventOtherMouseDragged) {
+            CGPoint pt = CGEventGetLocation(event);
+            int32_t norm = 0;
+            if (master_hit_edge(pt, &norm)) {
+                atomic_store(&g_master.focused_on_client, true);
+                CGAssociateMouseAndMouseCursorPosition(false);
+                CGWarpMouseCursorPosition(CGPointMake(g_master.screen_w / 2.0, g_master.screen_h / 2.0));
+                cm_event_t evt = {
+                    .type = CM_EVT_FOCUS,
+                    .code = (uint16_t)g_master.edge,
+                    .x = 1,
+                    .y = norm
+                };
+                cm_send_event(g_master.sock, &evt);
+                printf("[master] Focus -> Client\n");
+                fflush(stdout);
+                return NULL;
+            }
+        }
+        return event;
+    }
+
+    /* Focused on Client: capture & suppress local events */
+    switch (type) {
+        case kCGEventMouseMoved:
+        case kCGEventLeftMouseDragged:
+        case kCGEventRightMouseDragged:
+        case kCGEventOtherMouseDragged: {
+            int32_t dx = (int32_t)CGEventGetIntegerValueField(event, kCGMouseEventDeltaX);
+            int32_t dy = (int32_t)CGEventGetIntegerValueField(event, kCGMouseEventDeltaY);
+            if (dx != 0 || dy != 0) {
+                cm_event_t evt = { .type = CM_EVT_MOUSE_MOVE, .x = dx, .y = dy };
+                cm_send_event(g_master.sock, &evt);
+            }
+            return NULL;
+        }
+        case kCGEventLeftMouseDown:
+        case kCGEventLeftMouseUp: {
+            cm_event_t evt = { .type = CM_EVT_MOUSE_BTN, .code = CM_BTN_LEFT, .x = (type == kCGEventLeftMouseDown) ? 1 : 0 };
+            cm_send_event(g_master.sock, &evt);
+            return NULL;
+        }
+        case kCGEventRightMouseDown:
+        case kCGEventRightMouseUp: {
+            cm_event_t evt = { .type = CM_EVT_MOUSE_BTN, .code = CM_BTN_RIGHT, .x = (type == kCGEventRightMouseDown) ? 1 : 0 };
+            cm_send_event(g_master.sock, &evt);
+            return NULL;
+        }
+        case kCGEventOtherMouseDown:
+        case kCGEventOtherMouseUp: {
+            int64_t btn_num = CGEventGetIntegerValueField(event, kCGMouseEventButtonNumber);
+            cm_mouse_btn_t btn = (btn_num == 3) ? CM_BTN_X1 : (btn_num == 4 ? CM_BTN_X2 : CM_BTN_MIDDLE);
+            cm_event_t evt = { .type = CM_EVT_MOUSE_BTN, .code = (uint16_t)btn, .x = (type == kCGEventOtherMouseDown) ? 1 : 0 };
+            cm_send_event(g_master.sock, &evt);
+            return NULL;
+        }
+        case kCGEventScrollWheel: {
+            int32_t dy = (int32_t)CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis1) * 4;
+            int32_t dx = -(int32_t)CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis2) * 4;
+            if (dx != 0 || dy != 0) {
+                cm_event_t evt = { .type = CM_EVT_MOUSE_WHEEL, .x = dx, .y = dy };
+                cm_send_event(g_master.sock, &evt);
+            }
+            return NULL;
+        }
+        case kCGEventKeyDown:
+        case kCGEventKeyUp: {
+            CGKeyCode vk = (CGKeyCode)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+            CGEventFlags flags = CGEventGetFlags(event);
+            bool down = (type == kCGEventKeyDown);
+
+            /* Panic hotkey: Ctrl + Option + Shift + Esc */
+            if (down && vk == 0x35 &&
+                (flags & kCGEventFlagMaskControl) &&
+                (flags & kCGEventFlagMaskAlternate) &&
+                (flags & kCGEventFlagMaskShift)) {
+                atomic_store(&g_master.focused_on_client, false);
+                CGAssociateMouseAndMouseCursorPosition(true);
+                printf("[master] Panic hotkey -> Focus restored to Master\n");
+                fflush(stdout);
+                return NULL;
+            }
+
+            cm_key_t key = mac_vk_to_cm(vk);
+            if (key != CM_KEY_NONE) {
+                uint16_t code = cm_key_apply_swap((uint16_t)key, g_master.swap_cmd_ctrl);
+                cm_event_t evt = { .type = CM_EVT_KEY, .code = code, .x = down ? 1 : 0 };
+                cm_send_event(g_master.sock, &evt);
+            }
+            return NULL;
+        }
+        case kCGEventFlagsChanged: {
+            CGKeyCode vk = (CGKeyCode)CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+            CGEventFlags flags = CGEventGetFlags(event);
+            cm_key_t key = mac_vk_to_cm(vk);
+            if (key != CM_KEY_NONE) {
+                bool down = false;
+                if (key == CM_KEY_LSHIFT || key == CM_KEY_RSHIFT) down = (flags & kCGEventFlagMaskShift) != 0;
+                else if (key == CM_KEY_LCTRL || key == CM_KEY_RCTRL) down = (flags & kCGEventFlagMaskControl) != 0;
+                else if (key == CM_KEY_LALT || key == CM_KEY_RALT) down = (flags & kCGEventFlagMaskAlternate) != 0;
+                else if (key == CM_KEY_LSUPER || key == CM_KEY_RSUPER) down = (flags & kCGEventFlagMaskCommand) != 0;
+                uint16_t code = cm_key_apply_swap((uint16_t)key, g_master.swap_cmd_ctrl);
+                cm_event_t evt = { .type = CM_EVT_KEY, .code = code, .x = down ? 1 : 0 };
+                cm_send_event(g_master.sock, &evt);
+            }
+            return NULL;
+        }
+        default:
+            break;
+    }
+    return event;
+}
+
+static void *master_recv_thread(void *arg) {
+    (void)arg;
+    cm_event_t evt;
+    while (cm_recv_event(g_master.sock, &evt)) {
+        if (evt.type == CM_EVT_FOCUS && evt.x == 0) {
+            int32_t rx = g_master.screen_w / 2;
+            int32_t ry = g_master.screen_h / 2;
+            switch (g_master.edge) {
+                case CM_EDGE_RIGHT:
+                    rx = g_master.screen_w - 4;
+                    ry = norm_to_px(evt.y, g_master.screen_h);
+                    break;
+                case CM_EDGE_LEFT:
+                    rx = 3;
+                    ry = norm_to_px(evt.y, g_master.screen_h);
+                    break;
+                case CM_EDGE_BOTTOM:
+                    rx = norm_to_px(evt.y, g_master.screen_w);
+                    ry = g_master.screen_h - 4;
+                    break;
+                case CM_EDGE_TOP:
+                    rx = norm_to_px(evt.y, g_master.screen_w);
+                    ry = 3;
+                    break;
+            }
+            CGAssociateMouseAndMouseCursorPosition(true);
+            CGWarpMouseCursorPosition(CGPointMake((CGFloat)rx, (CGFloat)ry));
+            atomic_store(&g_master.focused_on_client, false);
+            printf("[master] Focus <- Master\n");
+            fflush(stdout);
+        }
+    }
+
+    atomic_store(&g_master.focused_on_client, false);
+    CGAssociateMouseAndMouseCursorPosition(true);
+    if (g_master.run_loop) {
+        CFRunLoopStop(g_master.run_loop);
+    }
+    return NULL;
+}
+
+void cm_platform_run_master(cm_socket_t sock, cm_edge_t edge, bool swap_cmd_ctrl) {
+    g_master.sock = sock;
+    g_master.edge = edge;
+    g_master.swap_cmd_ctrl = swap_cmd_ctrl;
+    atomic_store(&g_master.focused_on_client, false);
+    cm_platform_get_screen_size(&g_master.screen_w, &g_master.screen_h);
+    g_master.run_loop = CFRunLoopGetCurrent();
+
+    CGEventMask mask =
+        CGEventMaskBit(kCGEventMouseMoved) |
+        CGEventMaskBit(kCGEventLeftMouseDown) | CGEventMaskBit(kCGEventLeftMouseUp) |
+        CGEventMaskBit(kCGEventLeftMouseDragged) |
+        CGEventMaskBit(kCGEventRightMouseDown) | CGEventMaskBit(kCGEventRightMouseUp) |
+        CGEventMaskBit(kCGEventRightMouseDragged) |
+        CGEventMaskBit(kCGEventOtherMouseDown) | CGEventMaskBit(kCGEventOtherMouseUp) |
+        CGEventMaskBit(kCGEventOtherMouseDragged) |
+        CGEventMaskBit(kCGEventScrollWheel) |
+        CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp) |
+        CGEventMaskBit(kCGEventFlagsChanged);
+
+    g_master.tap = CGEventTapCreate(
+        kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault,
+        mask, mac_event_tap_cb, NULL);
+
+    if (!g_master.tap) {
+        fprintf(stderr,
+            "[master] Failed to create CGEventTap.\n"
+            "Grant Accessibility & Input Monitoring permissions in System Settings -> Privacy & Security.\n");
+        return;
+    }
+
+    CFRunLoopSourceRef source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, g_master.tap, 0);
+    CFRunLoopAddSource(g_master.run_loop, source, kCFRunLoopCommonModes);
+    CGEventTapEnable(g_master.tap, true);
+
+    pthread_t recv_tid;
+    pthread_create(&recv_tid, NULL, master_recv_thread, NULL);
+
+    printf("[master] Active (move cursor to screen edge; panic hotkey: Ctrl+Option+Shift+Esc)\n");
+    fflush(stdout);
+
+    CFRunLoopRun();
+
+    CGAssociateMouseAndMouseCursorPosition(true);
+    CGEventTapEnable(g_master.tap, false);
+    CFRunLoopRemoveSource(g_master.run_loop, source, kCFRunLoopCommonModes);
+    CFRelease(source);
+    CFRelease(g_master.tap);
+    g_master.tap = NULL;
+    pthread_join(recv_tid, NULL);
+}
+
+#endif /* __APPLE__ */

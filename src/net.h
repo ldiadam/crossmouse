@@ -1,0 +1,38 @@
+#ifndef CORSSMOUSE_NET_H
+#define CORSSMOUSE_NET_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "protocol.h"
+
+#ifdef _WIN32
+#include <winsock2.h>
+typedef SOCKET cm_socket_t;
+#define CM_INVALID_SOCKET INVALID_SOCKET
+#else
+typedef int cm_socket_t;
+#define CM_INVALID_SOCKET (-1)
+#endif
+
+bool cm_net_init(void);
+void cm_net_cleanup(void);
+
+cm_socket_t cm_tcp_listen(uint16_t port);
+cm_socket_t cm_tcp_accept(cm_socket_t listen_sock, char *peer_ip, size_t peer_ip_len);
+cm_socket_t cm_tcp_connect(const char *host, uint16_t port);
+void cm_tcp_close(cm_socket_t sock);
+
+bool cm_tcp_send_all(cm_socket_t sock, const void *buf, size_t len);
+bool cm_tcp_recv_all(cm_socket_t sock, void *buf, size_t len);
+
+bool cm_send_event(cm_socket_t sock, const cm_event_t *evt);
+bool cm_recv_event(cm_socket_t sock, cm_event_t *evt);
+
+bool cm_handshake_server(cm_socket_t sock, const char *secret);
+bool cm_handshake_client(cm_socket_t sock, const char *secret);
+
+void cm_sleep_ms(uint32_t ms);
+
+#endif /* CORSSMOUSE_NET_H */

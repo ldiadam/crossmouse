@@ -1,0 +1,12 @@
+# Build outputs
+corssmouse
+corssmouse.exe
+crossmouse
+crossmouse.exe
+*.o
+*.obj
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
