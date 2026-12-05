@@ -39,15 +39,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build macOS CrossMouse.app
+      - name: Build macOS CrossMouse.dmg
         run: |
           make app
-          ditto -c -k --sequesterRsrc --keepParent CrossMouse.app CrossMouse-macOS.zip
+          mkdir -p dmg_root
+          cp -R CrossMouse.app dmg_root/
+          ln -s /Applications dmg_root/Applications
+          hdiutil create -volname "CrossMouse" -srcfolder dmg_root -ov -format UDZO CrossMouse-macOS.dmg
 
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-app
-          path: CrossMouse-macOS.zip
+          name: macos-dmg
+          path: CrossMouse-macOS.dmg
 
   release:
     needs: [build-windows, build-macos]
@@ -64,5 +67,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${{ github.ref_name }}" dist/* \
+            --repo "${{ github.repository }}" \
             --title "CrossMouse ${{ github.ref_name }}" \
             --generate-notes
