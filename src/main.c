@@ -49,9 +49,13 @@ static bool parse_args(int argc, char **argv, cm_config_t *cfg) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--master") == 0) {
             cfg->role = ROLE_MASTER;
-        } else if (strcmp(argv[i], "--client") == 0 && i + 1 < argc) {
+        } else if (strcmp(argv[i], "--client") == 0) {
             cfg->role = ROLE_CLIENT;
-            cfg->peer_host = argv[++i];
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                cfg->peer_host = argv[++i];
+            } else {
+                cfg->peer_host = "auto";
+            }
         } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
             cfg->port = (uint16_t)atoi(argv[++i]);
         } else if (strcmp(argv[i], "--edge") == 0 && i + 1 < argc) {
@@ -86,6 +90,8 @@ static int run_master(const cm_config_t *cfg) {
         fprintf(stderr, "[master] Failed to listen on port %u\n", cfg->port);
         return 1;
     }
+
+    cm_discover_responder_start(cfg->port);
 
     char lan_ip[64];
     bool has_lan_ip = cm_net_get_local_ip(lan_ip, sizeof(lan_ip));
@@ -145,10 +151,26 @@ static int run_master(const cm_config_t *cfg) {
 
 static int run_client(const cm_config_t *cfg) {
     for (;;) {
-        printf("[client] Connecting to %s:%u...\n", cfg->peer_host, cfg->port);
+        char discovered_ip[64];
+        const char *target_host = cfg->peer_host;
+        if (!target_host || strcmp(target_host, "auto") == 0) {
+            printf("[client] Searching for Master on LAN (UDP:%u)...\n", cfg->port);
+            fflush(stdout);
+            if (!cm_discover_master(cfg->port, discovered_ip, sizeof(discovered_ip), 1500)) {
+                if (cfg->test_ping) {
+                    fprintf(stderr, "[client] No Master found on LAN\n");
+                    return 1;
+                }
+                continue;
+            }
+            target_host = discovered_ip;
+            printf("[client] Found Master at %s\n", target_host);
+        }
+
+        printf("[client] Connecting to %s:%u...\n", target_host, cfg->port);
         fflush(stdout);
 
-        cm_socket_t sock = cm_tcp_connect(cfg->peer_host, cfg->port);
+        cm_socket_t sock = cm_tcp_connect(target_host, cfg->port);
         if (sock == CM_INVALID_SOCKET) {
             if (cfg->test_ping) {
                 fprintf(stderr, "[client] Connection failed\n");

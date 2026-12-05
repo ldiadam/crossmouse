@@ -10,6 +10,9 @@
 #define CM_MAGIC "CMOUSE01"
 #define CM_MAGIC_LEN 8
 #define CM_SECRET_MAX 32
+#define CM_CLIPBOARD_MAX (1024 * 1024)
+#define CM_DISCOVER_MAGIC "CMOUSE_DISCOVER_V1"
+#define CM_DISCOVER_REPLY "CMOUSE_HERE_V1"
 
 typedef enum {
     CM_EVT_NONE = 0,
@@ -18,7 +21,8 @@ typedef enum {
     CM_EVT_MOUSE_WHEEL = 3,  /* dx = horizontal, dy = vertical */
     CM_EVT_KEY = 4,          /* code = cm_key_t, x = down(1)/up(0) */
     CM_EVT_FOCUS = 5,        /* code = edge (1=left,2=right,3=top,4=bottom), x = enter(1)/leave(0), y = norm_pos(0..65535) */
-    CM_EVT_HEARTBEAT = 6
+    CM_EVT_HEARTBEAT = 6,
+    CM_EVT_CLIPBOARD = 7     /* x = utf8 payload byte length (followed by payload bytes) */
 } cm_event_type_t;
 
 typedef enum {

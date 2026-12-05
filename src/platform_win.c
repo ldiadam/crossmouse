@@ -4,6 +4,7 @@
 #include "keymap.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <windows.h>
 
 #define WM_APP_RETURN_FOCUS (WM_APP + 1)
@@ -127,7 +128,94 @@ static struct {
     cm_edge_t return_edge;
     bool swap_cmd_ctrl;
     ULONGLONG enter_tick_ms;
+    uint8_t held_mods;
 } g_client;
+
+static const uint16_t g_mod_keys[8] = {
+    CM_KEY_LSHIFT, CM_KEY_RSHIFT, CM_KEY_LCTRL, CM_KEY_RCTRL,
+    CM_KEY_LALT, CM_KEY_RALT, CM_KEY_LSUPER, CM_KEY_RSUPER
+};
+
+static int mod_bit_index(uint16_t code) {
+    for (int i = 0; i < 8; i++) {
+        if (g_mod_keys[i] == code) return i;
+    }
+    return -1;
+}
+
+static void win_send_vk(uint16_t cm_code, bool down) {
+    const win_key_entry_t *entry = find_by_cm(cm_code);
+    if (!entry) return;
+    INPUT in;
+    ZeroMemory(&in, sizeof(in));
+    in.type = INPUT_KEYBOARD;
+    in.ki.wVk = entry->vk;
+    in.ki.wScan = (WORD)MapVirtualKeyW(entry->vk, MAPVK_VK_TO_VSC);
+    in.ki.dwFlags = (down ? 0 : KEYEVENTF_KEYUP) |
+                    (entry->extended ? KEYEVENTF_EXTENDEDKEY : 0);
+    SendInput(1, &in, sizeof(in));
+}
+
+static void win_release_held_modifiers(void) {
+    for (int i = 0; i < 8; i++) {
+        if (g_client.held_mods & (1u << i)) {
+            win_send_vk(g_mod_keys[i], false);
+        }
+    }
+    g_client.held_mods = 0;
+}
+
+static bool win_get_clipboard_utf8(char **out_text, size_t *out_len) {
+    *out_text = NULL;
+    *out_len = 0;
+    if (!OpenClipboard(NULL)) return false;
+
+    HANDLE h = GetClipboardData(CF_UNICODETEXT);
+    if (h) {
+        const wchar_t *wstr = (const wchar_t *)GlobalLock(h);
+        if (wstr) {
+            int bytes = WideCharToMultiByte(CP_UTF8, 0, wstr, -1, NULL, 0, NULL, NULL);
+            if (bytes > 1 && (size_t)(bytes - 1) <= CM_CLIPBOARD_MAX) {
+                char *buf = (char *)malloc((size_t)bytes);
+                if (buf) {
+                    WideCharToMultiByte(CP_UTF8, 0, wstr, -1, buf, bytes, NULL, NULL);
+                    *out_text = buf;
+                    *out_len = (size_t)(bytes - 1);
+                }
+            }
+            GlobalUnlock(h);
+        }
+    }
+    CloseClipboard();
+    return *out_text != NULL;
+}
+
+static void win_set_clipboard_utf8(const char *text) {
+    if (!text) return;
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, text, -1, NULL, 0);
+    if (wlen <= 0) return;
+
+    HGLOBAL hmem = GlobalAlloc(GMEM_MOVEABLE, (SIZE_T)wlen * sizeof(wchar_t));
+    if (!hmem) return;
+
+    wchar_t *dst = (wchar_t *)GlobalLock(hmem);
+    if (!dst) {
+        GlobalFree(hmem);
+        return;
+    }
+    MultiByteToWideChar(CP_UTF8, 0, text, -1, dst, wlen);
+    GlobalUnlock(hmem);
+
+    if (OpenClipboard(NULL)) {
+        EmptyClipboard();
+        if (!SetClipboardData(CF_UNICODETEXT, hmem)) {
+            GlobalFree(hmem);
+        }
+        CloseClipboard();
+    } else {
+        GlobalFree(hmem);
+    }
+}
 
 bool cm_platform_init(void) {
     SetProcessDPIAware();
@@ -148,11 +236,13 @@ bool cm_platform_get_screen_size(int *width, int *height) {
 }
 
 void cm_platform_client_reset(bool swap_cmd_ctrl) {
+    win_release_held_modifiers();
     cm_platform_get_screen_size(&g_client.screen_w, &g_client.screen_h);
     g_client.cur_x = g_client.screen_w / 2;
     g_client.cur_y = g_client.screen_h / 2;
     g_client.return_edge = CM_EDGE_LEFT;
     g_client.swap_cmd_ctrl = swap_cmd_ctrl;
+    g_client.held_mods = 0;
 }
 
 static void win_move_abs(int32_t x, int32_t y) {
@@ -227,7 +317,16 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
             win_move_abs(g_client.cur_x, g_client.cur_y);
 
             if (leave) {
+                win_release_held_modifiers();
                 win_move_abs(g_client.screen_w - 1, g_client.screen_h - 1);
+
+                char *clip = NULL;
+                size_t clip_len = 0;
+                if (win_get_clipboard_utf8(&clip, &clip_len)) {
+                    cm_send_clipboard(sock, clip, clip_len);
+                    free(clip);
+                }
+
                 cm_event_t ret = {
                     .type = CM_EVT_FOCUS,
                     .code = (uint16_t)g_client.return_edge,
@@ -287,17 +386,23 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
         }
         case CM_EVT_KEY: {
             uint16_t code = cm_key_apply_swap(evt->code, g_client.swap_cmd_ctrl);
-            const win_key_entry_t *entry = find_by_cm(code);
-            if (!entry) break;
-
-            INPUT in;
-            ZeroMemory(&in, sizeof(in));
-            in.type = INPUT_KEYBOARD;
-            in.ki.wVk = entry->vk;
-            in.ki.wScan = (WORD)MapVirtualKeyW(entry->vk, MAPVK_VK_TO_VSC);
-            in.ki.dwFlags = (evt->x ? 0 : KEYEVENTF_KEYUP) |
-                            (entry->extended ? KEYEVENTF_EXTENDEDKEY : 0);
-            SendInput(1, &in, sizeof(in));
+            bool down = (evt->x != 0);
+            int mb = mod_bit_index(code);
+            if (mb >= 0) {
+                if (down) g_client.held_mods |= (uint8_t)(1u << mb);
+                else g_client.held_mods &= (uint8_t)~(1u << mb);
+            }
+            win_send_vk(code, down);
+            break;
+        }
+        case CM_EVT_CLIPBOARD: {
+            if (evt->x > 0) {
+                char *clip = NULL;
+                if (cm_recv_clipboard(sock, (uint32_t)evt->x, &clip) && clip) {
+                    win_set_clipboard_utf8(clip);
+                    free(clip);
+                }
+            }
             break;
         }
         default:
@@ -374,6 +479,14 @@ static LRESULT CALLBACK low_level_mouse_proc(int nCode, WPARAM wParam, LPARAM lP
                     .y = norm
                 };
                 cm_send_event(g_master.sock, &evt);
+
+                char *clip = NULL;
+                size_t clip_len = 0;
+                if (win_get_clipboard_utf8(&clip, &clip_len)) {
+                    cm_send_clipboard(g_master.sock, clip, clip_len);
+                    free(clip);
+                }
+
                 printf("[master] Focus -> Client\n");
                 fflush(stdout);
                 return 1;
@@ -480,6 +593,12 @@ static DWORD WINAPI master_recv_thread(LPVOID arg) {
     while (cm_recv_event(g_master.sock, &evt)) {
         if (evt.type == CM_EVT_FOCUS && evt.x == 0) {
             PostThreadMessageW(g_master.main_thread_id, WM_APP_RETURN_FOCUS, (WPARAM)evt.y, 0);
+        } else if (evt.type == CM_EVT_CLIPBOARD && evt.x > 0) {
+            char *clip = NULL;
+            if (cm_recv_clipboard(g_master.sock, (uint32_t)evt.x, &clip) && clip) {
+                win_set_clipboard_utf8(clip);
+                free(clip);
+            }
         }
     }
     InterlockedExchange(&g_master.focused_on_client, 0);

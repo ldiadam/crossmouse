@@ -8,6 +8,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 typedef struct {
     cm_key_t cm;
@@ -103,7 +104,73 @@ static struct {
     CGEventFlags mod_flags;
     double enter_time;
     bool cursor_hidden;
+    uint8_t held_mods;
 } g_client;
+
+static const uint16_t g_mac_mod_keys[8] = {
+    CM_KEY_LSHIFT, CM_KEY_RSHIFT, CM_KEY_LCTRL, CM_KEY_RCTRL,
+    CM_KEY_LALT, CM_KEY_RALT, CM_KEY_LSUPER, CM_KEY_RSUPER
+};
+
+static int mac_mod_bit_index(uint16_t code) {
+    for (int i = 0; i < 8; i++) {
+        if (g_mac_mod_keys[i] == code) return i;
+    }
+    return -1;
+}
+
+static bool mac_get_clipboard_utf8(char **out_text, size_t *out_len) {
+    *out_text = NULL;
+    *out_len = 0;
+    FILE *fp = popen("LANG=en_US.UTF-8 pbpaste", "r");
+    if (!fp) return false;
+
+    size_t cap = 4096;
+    size_t len = 0;
+    char *buf = (char *)malloc(cap);
+    if (!buf) {
+        pclose(fp);
+        return false;
+    }
+
+    size_t n;
+    while ((n = fread(buf + len, 1, cap - len - 1, fp)) > 0) {
+        len += n;
+        if (len >= CM_CLIPBOARD_MAX) {
+            len = CM_CLIPBOARD_MAX;
+            break;
+        }
+        if (cap - len - 1 == 0) {
+            size_t next_cap = cap * 2;
+            if (next_cap > CM_CLIPBOARD_MAX + 1) next_cap = CM_CLIPBOARD_MAX + 1;
+            char *nb = (char *)realloc(buf, next_cap);
+            if (!nb) break;
+            buf = nb;
+            cap = next_cap;
+        }
+    }
+    pclose(fp);
+
+    if (len == 0) {
+        free(buf);
+        return false;
+    }
+    buf[len] = '\0';
+    *out_text = buf;
+    *out_len = len;
+    return true;
+}
+
+static void mac_set_clipboard_utf8(const char *text) {
+    if (!text) return;
+    FILE *fp = popen("LANG=en_US.UTF-8 pbcopy", "w");
+    if (!fp) return;
+    size_t len = strlen(text);
+    if (len > 0) {
+        fwrite(text, 1, len, fp);
+    }
+    pclose(fp);
+}
 
 static void mac_request_permissions(void) {
     if (!AXIsProcessTrusted()) {
@@ -167,6 +234,7 @@ void cm_platform_client_reset(bool swap_cmd_ctrl) {
     g_client.btn_right = false;
     g_client.btn_middle = false;
     g_client.mod_flags = 0;
+    g_client.held_mods = 0;
 }
 
 static void mac_post_mouse_move(int32_t x, int32_t y) {
@@ -218,6 +286,24 @@ static void update_mod_flag(uint16_t code, bool down) {
     } else {
         g_client.mod_flags &= ~mask;
     }
+}
+
+static void mac_release_held_modifiers(void) {
+    for (int i = 0; i < 8; i++) {
+        if (g_client.held_mods & (1u << i)) {
+            CGKeyCode vk = 0;
+            if (find_mac_vk(g_mac_mod_keys[i], &vk)) {
+                CGEventRef ev = CGEventCreateKeyboardEvent(NULL, vk, false);
+                if (ev) {
+                    CGEventSetFlags(ev, 0);
+                    CGEventPost(kCGHIDEventTap, ev);
+                    CFRelease(ev);
+                }
+            }
+        }
+    }
+    g_client.held_mods = 0;
+    g_client.mod_flags = 0;
 }
 
 void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
@@ -287,6 +373,7 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
             mac_post_mouse_move(g_client.cur_x, g_client.cur_y);
 
             if (leave) {
+                mac_release_held_modifiers();
                 int32_t corner_x = g_client.screen_w - 1;
                 int32_t corner_y = g_client.screen_h - 1;
                 CGWarpMouseCursorPosition(CGPointMake((CGFloat)corner_x, (CGFloat)corner_y));
@@ -294,6 +381,14 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
                     CGDisplayHideCursor(CGMainDisplayID());
                     g_client.cursor_hidden = true;
                 }
+
+                char *clip = NULL;
+                size_t clip_len = 0;
+                if (mac_get_clipboard_utf8(&clip, &clip_len)) {
+                    cm_send_clipboard(sock, clip, clip_len);
+                    free(clip);
+                }
+
                 cm_event_t ret = {
                     .type = CM_EVT_FOCUS,
                     .code = (uint16_t)g_client.return_edge,
@@ -366,6 +461,11 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
             uint16_t code = cm_key_apply_swap(evt->code, g_client.swap_cmd_ctrl);
             bool down = (evt->x != 0);
             update_mod_flag(code, down);
+            int mb = mac_mod_bit_index(code);
+            if (mb >= 0) {
+                if (down) g_client.held_mods |= (uint8_t)(1u << mb);
+                else g_client.held_mods &= (uint8_t)~(1u << mb);
+            }
 
             CGKeyCode vk = 0;
             if (!find_mac_vk(code, &vk)) break;
@@ -375,6 +475,16 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
                 CGEventSetFlags(ev, g_client.mod_flags);
                 CGEventPost(kCGHIDEventTap, ev);
                 CFRelease(ev);
+            }
+            break;
+        }
+        case CM_EVT_CLIPBOARD: {
+            if (evt->x > 0) {
+                char *clip = NULL;
+                if (cm_recv_clipboard(sock, (uint32_t)evt->x, &clip) && clip) {
+                    mac_set_clipboard_utf8(clip);
+                    free(clip);
+                }
             }
             break;
         }
@@ -456,6 +566,14 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
                     .y = norm
                 };
                 cm_send_event(g_master.sock, &evt);
+
+                char *clip = NULL;
+                size_t clip_len = 0;
+                if (mac_get_clipboard_utf8(&clip, &clip_len)) {
+                    cm_send_clipboard(g_master.sock, clip, clip_len);
+                    free(clip);
+                }
+
                 printf("[master] Focus -> Client\n");
                 fflush(stdout);
                 return NULL;
@@ -593,6 +711,12 @@ static void *master_recv_thread(void *arg) {
             atomic_store(&g_master.focused_on_client, false);
             printf("[master] Focus <- Master\n");
             fflush(stdout);
+        } else if (evt.type == CM_EVT_CLIPBOARD && evt.x > 0) {
+            char *clip = NULL;
+            if (cm_recv_clipboard(g_master.sock, (uint32_t)evt.x, &clip) && clip) {
+                mac_set_clipboard_utf8(clip);
+                free(clip);
+            }
         }
     }
 

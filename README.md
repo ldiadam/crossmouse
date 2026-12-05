@@ -33,14 +33,17 @@ On the machine with your physical keyboard & mouse (**Master**):
 
 On the second machine (**Client**):
 ```bash
+./crossmouse --client --swap-cmd-ctrl
+# Or specify the Master IP explicitly:
 ./crossmouse --client <MASTER_LAN_IP> --secret mypass --swap-cmd-ctrl
 ```
 
 ### Options
 - `--master` — Listen for a client and capture local input when cursor hits `--edge`.
-- `--client <ip>` — Connect to the master and inject received input (auto-reconnects).
+- `--client [ip|auto]` — Connect to the master (auto-discovers on LAN if omitted or `auto`).
 - `--edge left|right|top|bottom` — Screen edge on Master that transitions to Client (default: `right`).
-- `--port <port>` — TCP port (default: `24800`).
+- `--port <port>` — TCP/UDP port (default: `24800`).
 - `--secret <psk>` — Pre-shared key for LAN authentication (default: `crossmouse`).
 - `--swap-cmd-ctrl` — Swap `Ctrl` and `Cmd/Win` modifiers between Windows and macOS.
+- **Clipboard Sync:** Plain UTF-8 text clipboard syncs automatically when focus crosses between Master and Client.
 - **Panic hotkey (Master):** Press `Ctrl + Alt + Shift + Esc` (`Ctrl + Option + Shift + Esc` on Mac) to force-release focus back to Master.

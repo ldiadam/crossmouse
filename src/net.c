@@ -1,6 +1,7 @@
 #include "net.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef _WIN32
@@ -11,16 +12,21 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <pthread.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
 
 static void set_tcp_nodelay(cm_socket_t sock) {
     int flag = 1;
+    int tos = 0xB8; /* DSCP EF / WMM AC_VO low-latency priority */
 #ifdef _WIN32
     setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, (const char *)&flag, sizeof(flag));
+    setsockopt(sock, IPPROTO_IP, IP_TOS, (const char *)&tos, sizeof(tos));
 #else
     setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &flag, sizeof(flag));
+    setsockopt(sock, IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
 #endif
 }
 
@@ -288,4 +294,176 @@ bool cm_net_get_local_ip(char *out_ip, size_t out_ip_len) {
     }
 
     return false;
+}
+
+bool cm_send_clipboard(cm_socket_t sock, const char *text, size_t len) {
+    if (!text || len == 0 || len > CM_CLIPBOARD_MAX) {
+        return false;
+    }
+    cm_event_t evt = {
+        .type = CM_EVT_CLIPBOARD,
+        .x = (int32_t)len
+    };
+    if (!cm_send_event(sock, &evt)) {
+        return false;
+    }
+    return cm_tcp_send_all(sock, text, len);
+}
+
+bool cm_recv_clipboard(cm_socket_t sock, uint32_t len, char **out_text) {
+    if (out_text) {
+        *out_text = NULL;
+    }
+    if (len == 0) {
+        return true;
+    }
+    if (len > CM_CLIPBOARD_MAX) {
+        /* Drain oversized payload to keep stream aligned */
+        char drain[1024];
+        uint32_t rem = len;
+        while (rem > 0) {
+            uint32_t chunk = rem > sizeof(drain) ? (uint32_t)sizeof(drain) : rem;
+            if (!cm_tcp_recv_all(sock, drain, chunk)) {
+                return false;
+            }
+            rem -= chunk;
+        }
+        return true;
+    }
+    char *buf = (char *)malloc((size_t)len + 1);
+    if (!buf) {
+        return false;
+    }
+    if (!cm_tcp_recv_all(sock, buf, len)) {
+        free(buf);
+        return false;
+    }
+    buf[len] = '\0';
+    if (out_text) {
+        *out_text = buf;
+    } else {
+        free(buf);
+    }
+    return true;
+}
+
+#ifdef _WIN32
+static DWORD WINAPI discover_responder_thread(LPVOID arg) {
+#else
+static void *discover_responder_thread(void *arg) {
+#endif
+    uint16_t port = (uint16_t)(uintptr_t)arg;
+    cm_socket_t sock = socket(AF_INET, SOCK_DGRAM, 0);
+    if (sock != CM_INVALID_SOCKET) {
+        int reuse = 1;
+#ifdef _WIN32
+        setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, (const char *)&reuse, sizeof(reuse));
+#else
+        setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+#endif
+        struct sockaddr_in addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_ANY);
+        addr.sin_port = htons(port);
+
+        if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
+            for (;;) {
+                char buf[64];
+                struct sockaddr_in src;
+#ifdef _WIN32
+                int slen = (int)sizeof(src);
+#else
+                socklen_t slen = (socklen_t)sizeof(src);
+#endif
+                int n = (int)recvfrom(sock, buf, sizeof(buf) - 1, 0,
+                                      (struct sockaddr *)&src, &slen);
+                if (n <= 0) {
+                    continue;
+                }
+                buf[n] = '\0';
+                if (strcmp(buf, CM_DISCOVER_MAGIC) == 0) {
+                    sendto(sock, CM_DISCOVER_REPLY, (int)strlen(CM_DISCOVER_REPLY), 0,
+                           (struct sockaddr *)&src, slen);
+                }
+            }
+        }
+        cm_tcp_close(sock);
+    }
+    return 0;
+}
+
+void cm_discover_responder_start(uint16_t port) {
+#ifdef _WIN32
+    HANDLE h = CreateThread(NULL, 0, discover_responder_thread, (LPVOID)(uintptr_t)port, 0, NULL);
+    if (h) {
+        CloseHandle(h);
+    }
+#else
+    pthread_t tid;
+    if (pthread_create(&tid, NULL, discover_responder_thread, (void *)(uintptr_t)port) == 0) {
+        pthread_detach(tid);
+    }
+#endif
+}
+
+bool cm_discover_master(uint16_t port, char *out_ip, size_t out_ip_len, uint32_t timeout_ms) {
+    if (!out_ip || out_ip_len == 0) {
+        return false;
+    }
+    cm_socket_t sock = socket(AF_INET, SOCK_DGRAM, 0);
+    if (sock == CM_INVALID_SOCKET) {
+        return false;
+    }
+
+    int bcast = 1;
+#ifdef _WIN32
+    setsockopt(sock, SOL_SOCKET, SO_BROADCAST, (const char *)&bcast, sizeof(bcast));
+#else
+    setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &bcast, sizeof(bcast));
+#endif
+
+    struct sockaddr_in dst;
+    memset(&dst, 0, sizeof(dst));
+    dst.sin_family = AF_INET;
+    dst.sin_port = htons(port);
+    dst.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+
+    sendto(sock, CM_DISCOVER_MAGIC, (int)strlen(CM_DISCOVER_MAGIC), 0,
+           (struct sockaddr *)&dst, (int)sizeof(dst));
+
+    fd_set rfds;
+    FD_ZERO(&rfds);
+    FD_SET(sock, &rfds);
+    struct timeval tv;
+    tv.tv_sec = (long)(timeout_ms / 1000);
+    tv.tv_usec = (long)((timeout_ms % 1000) * 1000);
+
+#ifdef _WIN32
+    int sel = select(0, &rfds, NULL, NULL, &tv);
+#else
+    int sel = select(sock + 1, &rfds, NULL, NULL, &tv);
+#endif
+    bool found = false;
+    if (sel > 0 && FD_ISSET(sock, &rfds)) {
+        char buf[64];
+        struct sockaddr_in src;
+#ifdef _WIN32
+        int slen = (int)sizeof(src);
+#else
+        socklen_t slen = (socklen_t)sizeof(src);
+#endif
+        int n = (int)recvfrom(sock, buf, sizeof(buf) - 1, 0,
+                              (struct sockaddr *)&src, &slen);
+        if (n > 0) {
+            buf[n] = '\0';
+            if (strcmp(buf, CM_DISCOVER_REPLY) == 0 &&
+                inet_ntop(AF_INET, &src.sin_addr, out_ip, (socklen_t)out_ip_len)) {
+                found = true;
+            }
+        }
+    }
+
+    cm_tcp_close(sock);
+    return found;
 }
