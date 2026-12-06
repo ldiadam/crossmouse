@@ -31,6 +31,7 @@ enum {
     IDC_APPLY_BTN,
     IDC_LOG_BOX,
     IDC_CLEAR_BTN,
+    IDC_SERVICE_BTN,
     IDC_QUIT_BTN
 };
 
@@ -51,6 +52,7 @@ static HWND g_edt_host = NULL;
 static HWND g_btn_apply = NULL;
 static HWND g_txt_log = NULL;
 static HWND g_btn_clear = NULL;
+static HWND g_btn_service = NULL;
 static HWND g_btn_quit = NULL;
 
 static HFONT g_font_ui = NULL;
@@ -626,6 +628,7 @@ static void apply_role_layout(void) {
 
     MoveWindow(g_txt_log, 16, log_y, 408, log_h, TRUE);
     MoveWindow(g_btn_clear, 16, btn_y, 92, 28, TRUE);
+    MoveWindow(g_btn_service, 114, btn_y, 126, 28, TRUE);
     MoveWindow(g_btn_quit, 340, btn_y, 84, 28, TRUE);
 
     DWORD style = (DWORD)GetWindowLongPtrW(g_hwnd, GWL_STYLE);
@@ -781,6 +784,11 @@ static void create_controls(HWND hwnd, HINSTANCE hinst) {
                                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                 16, 458, 92, 28, hwnd, (HMENU)IDC_CLEAR_BTN, hinst, NULL);
 
+    g_btn_service = CreateWindowW(L"BUTTON",
+                                  g_ui_service_mode ? L"Uninstall Service" : L"Install Service",
+                                  WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                  114, 458, 126, 28, hwnd, (HMENU)IDC_SERVICE_BTN, hinst, NULL);
+
     g_btn_quit = CreateWindowW(L"BUTTON", L"Quit",
                                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                340, 458, 84, 28, hwnd, (HMENU)IDC_QUIT_BTN, hinst, NULL);
@@ -791,11 +799,76 @@ static void create_controls(HWND hwnd, HINSTANCE hinst) {
     HWND ui_ctrls[] = {
         g_grp_arr, g_lbl_arr_info, g_btn_reset,
         g_grp_set, g_rad_master, g_rad_client, g_chk_swap,
-        g_lbl_host, g_edt_host, g_btn_apply, g_btn_clear, g_btn_quit
+        g_lbl_host, g_edt_host, g_btn_apply, g_btn_clear, g_btn_service, g_btn_quit
     };
     for (size_t i = 0; i < sizeof(ui_ctrls) / sizeof(ui_ctrls[0]); i++) {
         SendMessageW(ui_ctrls[i], WM_SETFONT, (WPARAM)g_font_ui, TRUE);
     }
+}
+
+static bool run_elevated_self(const wchar_t *args) {
+    wchar_t exe_path[MAX_PATH];
+    if (!GetModuleFileNameW(NULL, exe_path, MAX_PATH)) return false;
+
+    SHELLEXECUTEINFOW sei;
+    ZeroMemory(&sei, sizeof(sei));
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+    sei.hwnd = g_hwnd;
+    sei.lpVerb = L"runas";
+    sei.lpFile = exe_path;
+    sei.lpParameters = args;
+    sei.nShow = SW_HIDE;
+
+    if (!ShellExecuteExW(&sei)) return false;
+    if (sei.hProcess) {
+        WaitForSingleObject(sei.hProcess, 10000);
+        CloseHandle(sei.hProcess);
+    }
+    return true;
+}
+
+static void toggle_windows_service(void) {
+    EnableWindow(g_btn_service, FALSE);
+    if (!g_ui_service_mode) {
+        /* Switch from Portable -> Installed Service */
+        cm_app_stop();
+        if (run_elevated_self(L"--install-service") && cm_service_is_running()) {
+            g_ui_service_mode = true;
+            cm_config_set_service_mode(true);
+            cm_config_save(&g_ui_cfg);
+            for (int i = 0; i < 10; i++) {
+                if (cm_service_ipc_reload()) break;
+                Sleep(200);
+            }
+            SetWindowTextW(g_hwnd, L"CrossMouse (Service)");
+            SetWindowTextW(g_btn_service, L"Uninstall Service");
+            g_last_log_size = -1;
+        } else {
+            /* User cancelled UAC or install failed: resume portable mode */
+            cm_app_start(&g_ui_cfg);
+        }
+    } else {
+        /* Switch from Installed Service -> Portable */
+        if (run_elevated_self(L"--uninstall-service") && !cm_service_is_running()) {
+            g_ui_service_mode = false;
+            cm_config_set_service_mode(false);
+            char log_path[512];
+            if (cm_app_get_log_path(log_path, sizeof(log_path))) {
+                freopen(log_path, "w", stdout);
+                freopen(log_path, "w", stderr);
+                setvbuf(stdout, NULL, _IOLBF, 0);
+                setvbuf(stderr, NULL, _IOLBF, 0);
+            }
+            SetWindowTextW(g_hwnd, L"CrossMouse");
+            SetWindowTextW(g_btn_service, L"Install Service");
+            g_last_log_size = -1;
+            cm_config_save(&g_ui_cfg);
+            cm_app_start(&g_ui_cfg);
+        }
+    }
+    EnableWindow(g_btn_service, TRUE);
+    update_status_ui();
 }
 
 static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -835,6 +908,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 DestroyWindow(hwnd);
             } else if (id == IDC_CLEAR_BTN && code == BN_CLICKED) {
                 clear_logs();
+            } else if (id == IDC_SERVICE_BTN && code == BN_CLICKED) {
+                toggle_windows_service();
             } else if (id == IDC_RESET_LAYOUT_BTN && code == BN_CLICKED) {
                 static const cm_edge_t def_edges[CM_MAX_CLIENTS] = {
                     CM_EDGE_RIGHT, CM_EDGE_LEFT, CM_EDGE_TOP, CM_EDGE_BOTTOM
