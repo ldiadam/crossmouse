@@ -502,82 +502,112 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
     }
 }
 
-/* ---------------- Master State ---------------- */
+/* ---------------- Master State (Multi-Client) ---------------- */
+
+typedef struct {
+    bool connected;
+    cm_socket_t sock;
+    char ip[64];
+    int screen_w;
+    int screen_h;
+    cm_layout_t layout;
+} mac_master_client_t;
 
 static struct {
-    cm_socket_t sock;
-    atomic_int edge;
-    atomic_int edge_offset;
-    atomic_int client_scale;
-    atomic_int peer_w;
-    atomic_int peer_h;
+    pthread_mutex_t lock;
+    mac_master_client_t clients[CM_MAX_CLIENTS];
+    atomic_int active_client; /* -1 = Master, 0..CM_MAX_CLIENTS-1 = client slot */
     bool swap_cmd_ctrl;
-    atomic_bool focused_on_client;
     atomic_int skip_warp_moves;
     int screen_w;
     int screen_h;
     CFMachPortRef tap;
     CFRunLoopRef run_loop;
-} g_master;
+} g_master = {
+    .lock = PTHREAD_MUTEX_INITIALIZER,
+    .active_client = -1
+};
 
-static cm_layout_t master_get_layout(void) {
-    cm_layout_t l = {
-        .edge = (cm_edge_t)atomic_load(&g_master.edge),
-        .edge_offset = atomic_load(&g_master.edge_offset),
-        .client_scale = atomic_load(&g_master.client_scale)
-    };
-    cm_layout_normalize(&l);
-    return l;
-}
-
-bool cm_platform_get_peer_screen_size(int *width, int *height) {
-    int pw = atomic_load(&g_master.peer_w);
-    int ph = atomic_load(&g_master.peer_h);
-    if (pw > 0 && ph > 0) {
-        if (width) *width = pw;
-        if (height) *height = ph;
-        return true;
+static cm_socket_t master_get_active_sock(void) {
+    int idx = atomic_load(&g_master.active_client);
+    if (idx < 0 || idx >= CM_MAX_CLIENTS) return CM_INVALID_SOCKET;
+    pthread_mutex_lock(&g_master.lock);
+    cm_socket_t s = g_master.clients[idx].connected ? g_master.clients[idx].sock : CM_INVALID_SOCKET;
+    pthread_mutex_unlock(&g_master.lock);
+    if (s == CM_INVALID_SOCKET) {
+        int expected = idx;
+        atomic_compare_exchange_strong(&g_master.active_client, &expected, -1);
     }
-    return false;
+    return s;
 }
 
-void cm_platform_update_master_layout(const cm_layout_t *layout) {
-    if (!layout) return;
+int cm_platform_master_get_clients(cm_client_info_t out[CM_MAX_CLIENTS]) {
+    int count = 0;
+    pthread_mutex_lock(&g_master.lock);
+    for (int i = 0; i < CM_MAX_CLIENTS; i++) {
+        if (out) {
+            out[i].connected = g_master.clients[i].connected;
+            out[i].slot = i;
+            snprintf(out[i].ip, sizeof(out[i].ip), "%s", g_master.clients[i].ip);
+            out[i].screen_w = g_master.clients[i].screen_w;
+            out[i].screen_h = g_master.clients[i].screen_h;
+            out[i].layout = g_master.clients[i].layout;
+        }
+        if (g_master.clients[i].connected) count++;
+    }
+    pthread_mutex_unlock(&g_master.lock);
+    return count;
+}
+
+void cm_platform_master_update_client_layout(int slot, const cm_layout_t *layout) {
+    if (!layout || slot < 0 || slot >= CM_MAX_CLIENTS) return;
     cm_layout_t l = *layout;
     cm_layout_normalize(&l);
-    atomic_store(&g_master.edge, (int)l.edge);
-    atomic_store(&g_master.edge_offset, l.edge_offset);
-    atomic_store(&g_master.client_scale, l.client_scale);
+    pthread_mutex_lock(&g_master.lock);
+    if (g_master.clients[slot].connected) {
+        g_master.clients[slot].layout = l;
+    }
+    pthread_mutex_unlock(&g_master.lock);
 }
 
-static bool master_hit_edge(CGPoint pt, cm_edge_t *out_edge, int32_t *out_norm) {
-    cm_layout_t l = master_get_layout();
-    int pw = atomic_load(&g_master.peer_w);
-    int ph = atomic_load(&g_master.peer_h);
-    bool hit = false;
-    int pos = 0;
+static bool master_hit_edge(CGPoint pt, int *out_slot, cm_socket_t *out_sock,
+                            cm_edge_t *out_edge, int32_t *out_norm) {
+    pthread_mutex_lock(&g_master.lock);
+    for (int i = 0; i < CM_MAX_CLIENTS; i++) {
+        if (!g_master.clients[i].connected) continue;
+        cm_layout_t l = g_master.clients[i].layout;
+        bool hit = false;
+        int pos = 0;
+        switch (l.edge) {
+            case CM_EDGE_RIGHT:
+                if ((int)pt.x >= g_master.screen_w - 1) { hit = true; pos = (int)pt.y; }
+                break;
+            case CM_EDGE_LEFT:
+                if ((int)pt.x <= 0) { hit = true; pos = (int)pt.y; }
+                break;
+            case CM_EDGE_BOTTOM:
+                if ((int)pt.y >= g_master.screen_h - 1) { hit = true; pos = (int)pt.x; }
+                break;
+            case CM_EDGE_TOP:
+                if ((int)pt.y <= 0) { hit = true; pos = (int)pt.x; }
+                break;
+        }
+        if (!hit) continue;
 
-    switch (l.edge) {
-        case CM_EDGE_RIGHT:
-            if ((int)pt.x >= g_master.screen_w - 1) { hit = true; pos = (int)pt.y; }
-            break;
-        case CM_EDGE_LEFT:
-            if ((int)pt.x <= 0) { hit = true; pos = (int)pt.y; }
-            break;
-        case CM_EDGE_BOTTOM:
-            if ((int)pt.y >= g_master.screen_h - 1) { hit = true; pos = (int)pt.x; }
-            break;
-        case CM_EDGE_TOP:
-            if ((int)pt.y <= 0) { hit = true; pos = (int)pt.x; }
-            break;
+        int32_t norm = 0;
+        if (cm_layout_master_to_client_norm(&l, g_master.screen_w, g_master.screen_h,
+                                            g_master.clients[i].screen_w, g_master.clients[i].screen_h,
+                                            pos, &norm)) {
+            if (out_slot) *out_slot = i;
+            if (out_sock) *out_sock = g_master.clients[i].sock;
+            if (out_edge) *out_edge = l.edge;
+            if (out_norm) *out_norm = norm;
+            pthread_mutex_unlock(&g_master.lock);
+            return true;
+        }
     }
-
-    if (!hit) return false;
-    if (!cm_layout_master_to_client_norm(&l, g_master.screen_w, g_master.screen_h, pw, ph, pos, out_norm)) {
-        return false;
-    }
-    if (out_edge) *out_edge = l.edge;
-    return true;
+    pthread_mutex_unlock(&g_master.lock);
+    return false;
 }
 
 static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon) {
@@ -591,14 +621,16 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
         return event;
     }
 
-    if (!atomic_load(&g_master.focused_on_client)) {
+    if (atomic_load(&g_master.active_client) < 0) {
         if (type == kCGEventMouseMoved || type == kCGEventLeftMouseDragged ||
             type == kCGEventRightMouseDragged || type == kCGEventOtherMouseDragged) {
             CGPoint pt = CGEventGetLocation(event);
+            int slot = -1;
+            cm_socket_t sock = CM_INVALID_SOCKET;
             cm_edge_t hit_edge = CM_EDGE_RIGHT;
             int32_t norm = 0;
-            if (master_hit_edge(pt, &hit_edge, &norm)) {
-                atomic_store(&g_master.focused_on_client, true);
+            if (master_hit_edge(pt, &slot, &sock, &hit_edge, &norm) && sock != CM_INVALID_SOCKET) {
+                atomic_store(&g_master.active_client, slot);
                 atomic_store(&g_master.skip_warp_moves, 1);
                 CGAssociateMouseAndMouseCursorPosition(false);
                 CGDisplayHideCursor(CGMainDisplayID());
@@ -609,20 +641,27 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
                     .x = 1,
                     .y = norm
                 };
-                cm_send_event(g_master.sock, &evt);
+                cm_send_event(sock, &evt);
 
                 char *clip = NULL;
                 size_t clip_len = 0;
                 if (mac_get_clipboard_utf8(&clip, &clip_len)) {
-                    cm_send_clipboard(g_master.sock, clip, clip_len);
+                    cm_send_clipboard(sock, clip, clip_len);
                     free(clip);
                 }
 
-                printf("[master] Focus -> Client\n");
+                printf("[master] Focus -> Client #%d\n", slot + 2);
                 fflush(stdout);
                 return NULL;
             }
         }
+        return event;
+    }
+
+    cm_socket_t sock = master_get_active_sock();
+    if (sock == CM_INVALID_SOCKET) {
+        CGAssociateMouseAndMouseCursorPosition(true);
+        CGDisplayShowCursor(CGMainDisplayID());
         return event;
     }
 
@@ -642,20 +681,20 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
             atomic_store(&g_master.skip_warp_moves, 0);
             if (dx != 0 || dy != 0) {
                 cm_event_t evt = { .type = CM_EVT_MOUSE_MOVE, .x = dx, .y = dy };
-                cm_send_event(g_master.sock, &evt);
+                cm_send_event(sock, &evt);
             }
             return NULL;
         }
         case kCGEventLeftMouseDown:
         case kCGEventLeftMouseUp: {
             cm_event_t evt = { .type = CM_EVT_MOUSE_BTN, .code = CM_BTN_LEFT, .x = (type == kCGEventLeftMouseDown) ? 1 : 0 };
-            cm_send_event(g_master.sock, &evt);
+            cm_send_event(sock, &evt);
             return NULL;
         }
         case kCGEventRightMouseDown:
         case kCGEventRightMouseUp: {
             cm_event_t evt = { .type = CM_EVT_MOUSE_BTN, .code = CM_BTN_RIGHT, .x = (type == kCGEventRightMouseDown) ? 1 : 0 };
-            cm_send_event(g_master.sock, &evt);
+            cm_send_event(sock, &evt);
             return NULL;
         }
         case kCGEventOtherMouseDown:
@@ -663,7 +702,7 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
             int64_t btn_num = CGEventGetIntegerValueField(event, kCGMouseEventButtonNumber);
             cm_mouse_btn_t btn = (btn_num == 3) ? CM_BTN_X1 : (btn_num == 4 ? CM_BTN_X2 : CM_BTN_MIDDLE);
             cm_event_t evt = { .type = CM_EVT_MOUSE_BTN, .code = (uint16_t)btn, .x = (type == kCGEventOtherMouseDown) ? 1 : 0 };
-            cm_send_event(g_master.sock, &evt);
+            cm_send_event(sock, &evt);
             return NULL;
         }
         case kCGEventScrollWheel: {
@@ -671,7 +710,7 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
             int32_t dx = -(int32_t)CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis2) * 4;
             if (dx != 0 || dy != 0) {
                 cm_event_t evt = { .type = CM_EVT_MOUSE_WHEEL, .x = dx, .y = dy };
-                cm_send_event(g_master.sock, &evt);
+                cm_send_event(sock, &evt);
             }
             return NULL;
         }
@@ -686,7 +725,7 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
                 (flags & kCGEventFlagMaskControl) &&
                 (flags & kCGEventFlagMaskAlternate) &&
                 (flags & kCGEventFlagMaskShift)) {
-                atomic_store(&g_master.focused_on_client, false);
+                atomic_store(&g_master.active_client, -1);
                 CGAssociateMouseAndMouseCursorPosition(true);
                 CGDisplayShowCursor(CGMainDisplayID());
                 printf("[master] Panic hotkey -> Focus restored to Master\n");
@@ -698,7 +737,7 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
             if (key != CM_KEY_NONE) {
                 uint16_t code = cm_key_apply_swap((uint16_t)key, g_master.swap_cmd_ctrl);
                 cm_event_t evt = { .type = CM_EVT_KEY, .code = code, .x = down ? 1 : 0 };
-                cm_send_event(g_master.sock, &evt);
+                cm_send_event(sock, &evt);
             }
             return NULL;
         }
@@ -714,7 +753,7 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
                 else if (key == CM_KEY_LSUPER || key == CM_KEY_RSUPER) down = (flags & kCGEventFlagMaskCommand) != 0;
                 uint16_t code = cm_key_apply_swap((uint16_t)key, g_master.swap_cmd_ctrl);
                 cm_event_t evt = { .type = CM_EVT_KEY, .code = code, .x = down ? 1 : 0 };
-                cm_send_event(g_master.sock, &evt);
+                cm_send_event(sock, &evt);
             }
             return NULL;
         }
@@ -724,14 +763,28 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
     return event;
 }
 
-static void *master_recv_thread(void *arg) {
-    (void)arg;
+typedef struct {
+    int slot;
+    cm_socket_t sock;
+} mac_recv_ctx_t;
+
+static void *master_client_recv_thread(void *arg) {
+    mac_recv_ctx_t *ctx = (mac_recv_ctx_t *)arg;
+    int slot = ctx->slot;
+    cm_socket_t sock = ctx->sock;
+    free(ctx);
+
     cm_event_t evt;
-    while (cm_recv_event(g_master.sock, &evt)) {
+    while (cm_recv_event(sock, &evt)) {
         if (evt.type == CM_EVT_FOCUS && evt.x == 0) {
-            cm_layout_t cur_l = master_get_layout();
-            int pw = atomic_load(&g_master.peer_w);
-            int ph = atomic_load(&g_master.peer_h);
+            cm_layout_t cur_l = { .edge = CM_EDGE_RIGHT, .edge_offset = 0, .client_scale = 100 };
+            int pw = 0, ph = 0;
+            pthread_mutex_lock(&g_master.lock);
+            cur_l = g_master.clients[slot].layout;
+            pw = g_master.clients[slot].screen_w;
+            ph = g_master.clients[slot].screen_h;
+            pthread_mutex_unlock(&g_master.lock);
+
             int32_t mapped = cm_layout_client_norm_to_master_px(
                 &cur_l, g_master.screen_w, g_master.screen_h, pw, ph, evt.y);
             int32_t rx = g_master.screen_w / 2;
@@ -757,43 +810,100 @@ static void *master_recv_thread(void *arg) {
             CGAssociateMouseAndMouseCursorPosition(true);
             CGDisplayShowCursor(CGMainDisplayID());
             CGWarpMouseCursorPosition(CGPointMake((CGFloat)rx, (CGFloat)ry));
-            atomic_store(&g_master.focused_on_client, false);
+            atomic_store(&g_master.active_client, -1);
             printf("[master] Focus <- Master\n");
             fflush(stdout);
         } else if (evt.type == CM_EVT_SCREEN_INFO && evt.x > 0 && evt.y > 0) {
-            atomic_store(&g_master.peer_w, evt.x);
-            atomic_store(&g_master.peer_h, evt.y);
-            printf("[master] Client screen: %dx%d\n", evt.x, evt.y);
+            pthread_mutex_lock(&g_master.lock);
+            if (g_master.clients[slot].connected && g_master.clients[slot].sock == sock) {
+                g_master.clients[slot].screen_w = evt.x;
+                g_master.clients[slot].screen_h = evt.y;
+            }
+            pthread_mutex_unlock(&g_master.lock);
+            printf("[master] Client #%d screen: %dx%d\n", slot + 2, evt.x, evt.y);
             fflush(stdout);
         } else if (evt.type == CM_EVT_CLIPBOARD && evt.x > 0) {
             char *clip = NULL;
-            if (cm_recv_clipboard(g_master.sock, (uint32_t)evt.x, &clip) && clip) {
+            if (cm_recv_clipboard(sock, (uint32_t)evt.x, &clip) && clip) {
                 mac_set_clipboard_utf8(clip);
                 free(clip);
             }
         }
     }
 
-    atomic_store(&g_master.focused_on_client, false);
-    CGAssociateMouseAndMouseCursorPosition(true);
-    CGDisplayShowCursor(CGMainDisplayID());
-    if (g_master.run_loop) {
-        CFRunLoopStop(g_master.run_loop);
+    char ip_copy[64] = { 0 };
+    pthread_mutex_lock(&g_master.lock);
+    if (g_master.clients[slot].sock == sock) {
+        snprintf(ip_copy, sizeof(ip_copy), "%s", g_master.clients[slot].ip);
+        g_master.clients[slot].connected = false;
+        g_master.clients[slot].sock = CM_INVALID_SOCKET;
+        g_master.clients[slot].screen_w = 0;
+        g_master.clients[slot].screen_h = 0;
+        g_master.clients[slot].ip[0] = '\0';
     }
+    pthread_mutex_unlock(&g_master.lock);
+
+    cm_tcp_close(sock);
+    int expected = slot;
+    if (atomic_compare_exchange_strong(&g_master.active_client, &expected, -1)) {
+        CGAssociateMouseAndMouseCursorPosition(true);
+        CGDisplayShowCursor(CGMainDisplayID());
+    }
+    printf("[master] Client #%d disconnected (%s)\n", slot + 2, ip_copy[0] ? ip_copy : "unknown");
+    fflush(stdout);
     return NULL;
 }
 
-void cm_platform_run_master(cm_socket_t sock, const cm_layout_t *layout, bool swap_cmd_ctrl) {
-    g_master.sock = sock;
+int cm_platform_master_add_client(cm_socket_t sock, const char *ip, const cm_layout_t *layout) {
     cm_layout_t l = *layout;
     cm_layout_normalize(&l);
-    atomic_store(&g_master.edge, (int)l.edge);
-    atomic_store(&g_master.edge_offset, l.edge_offset);
-    atomic_store(&g_master.client_scale, l.client_scale);
-    atomic_store(&g_master.peer_w, 0);
-    atomic_store(&g_master.peer_h, 0);
+
+    int slot = -1;
+    pthread_mutex_lock(&g_master.lock);
+    for (int i = 0; i < CM_MAX_CLIENTS; i++) {
+        if (!g_master.clients[i].connected) {
+            slot = i;
+            g_master.clients[i].connected = true;
+            g_master.clients[i].sock = sock;
+            snprintf(g_master.clients[i].ip, sizeof(g_master.clients[i].ip), "%s", ip ? ip : "");
+            g_master.clients[i].screen_w = 0;
+            g_master.clients[i].screen_h = 0;
+            g_master.clients[i].layout = l;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_master.lock);
+
+    if (slot < 0) return -1;
+
+    mac_recv_ctx_t *ctx = (mac_recv_ctx_t *)malloc(sizeof(mac_recv_ctx_t));
+    if (!ctx) {
+        pthread_mutex_lock(&g_master.lock);
+        g_master.clients[slot].connected = false;
+        g_master.clients[slot].sock = CM_INVALID_SOCKET;
+        pthread_mutex_unlock(&g_master.lock);
+        return -1;
+    }
+    ctx->slot = slot;
+    ctx->sock = sock;
+
+    pthread_t tid;
+    if (pthread_create(&tid, NULL, master_client_recv_thread, ctx) == 0) {
+        pthread_detach(tid);
+    } else {
+        free(ctx);
+        pthread_mutex_lock(&g_master.lock);
+        g_master.clients[slot].connected = false;
+        g_master.clients[slot].sock = CM_INVALID_SOCKET;
+        pthread_mutex_unlock(&g_master.lock);
+        return -1;
+    }
+    return slot;
+}
+
+void cm_platform_master_start(bool swap_cmd_ctrl) {
+    atomic_store(&g_master.active_client, -1);
     g_master.swap_cmd_ctrl = swap_cmd_ctrl;
-    atomic_store(&g_master.focused_on_client, false);
     cm_platform_get_screen_size(&g_master.screen_w, &g_master.screen_h);
     g_master.run_loop = CFRunLoopGetCurrent();
 
@@ -822,15 +932,13 @@ void cm_platform_run_master(cm_socket_t sock, const cm_layout_t *layout, bool sw
         fprintf(stderr,
             "[master] Failed to create CGEventTap.\n"
             "Grant Accessibility & Input Monitoring permissions in System Settings -> Privacy & Security.\n");
+        g_master.run_loop = NULL;
         return;
     }
 
     CFRunLoopSourceRef source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, g_master.tap, 0);
     CFRunLoopAddSource(g_master.run_loop, source, kCFRunLoopCommonModes);
     CGEventTapEnable(g_master.tap, true);
-
-    pthread_t recv_tid;
-    pthread_create(&recv_tid, NULL, master_recv_thread, NULL);
 
     printf("[master] Active (move cursor to screen edge; panic hotkey: Ctrl+Option+Shift+Esc)\n");
     fflush(stdout);
@@ -845,12 +953,18 @@ void cm_platform_run_master(cm_socket_t sock, const cm_layout_t *layout, bool sw
     CFRelease(g_master.tap);
     g_master.tap = NULL;
     g_master.run_loop = NULL;
-    atomic_store(&g_master.peer_w, 0);
-    atomic_store(&g_master.peer_h, 0);
-    pthread_join(recv_tid, NULL);
+    atomic_store(&g_master.active_client, -1);
 }
 
 void cm_platform_stop_master(void) {
+    pthread_mutex_lock(&g_master.lock);
+    for (int i = 0; i < CM_MAX_CLIENTS; i++) {
+        if (g_master.clients[i].connected && g_master.clients[i].sock != CM_INVALID_SOCKET) {
+            cm_tcp_close(g_master.clients[i].sock);
+        }
+    }
+    pthread_mutex_unlock(&g_master.lock);
+
     CFRunLoopRef rl = g_master.run_loop;
     if (rl) {
         CFRunLoopStop(rl);

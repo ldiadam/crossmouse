@@ -8,7 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <windows.h>
-#include <commctrl.h>
 #include <shellapi.h>
 
 #define WM_TRAY_ICON (WM_APP + 10)
@@ -18,13 +17,15 @@ enum {
     IDM_OPEN_WIN = 1001,
     IDM_QUIT,
     IDC_STATUS = 2001,
+    IDC_GRP_ARR,
     IDC_ARRANGE_CANVAS,
-    IDC_SCALE_SLIDER,
-    IDC_SCALE_LABEL,
+    IDC_ARR_INFO,
     IDC_RESET_LAYOUT_BTN,
+    IDC_GRP_SET,
     IDC_RADIO_MASTER,
     IDC_RADIO_CLIENT,
     IDC_SWAP_CHK,
+    IDC_HOST_LABEL,
     IDC_HOST_EDIT,
     IDC_APPLY_BTN,
     IDC_LOG_BOX,
@@ -36,16 +37,21 @@ static cm_config_t g_ui_cfg;
 static NOTIFYICONDATAW g_nid;
 static HWND g_hwnd = NULL;
 static HWND g_lbl_status = NULL;
+static HWND g_grp_arr = NULL;
 static HWND g_canvas = NULL;
-static HWND g_sld_scale = NULL;
-static HWND g_lbl_scale = NULL;
+static HWND g_lbl_arr_info = NULL;
 static HWND g_btn_reset = NULL;
+static HWND g_grp_set = NULL;
 static HWND g_rad_master = NULL;
 static HWND g_rad_client = NULL;
 static HWND g_chk_swap = NULL;
+static HWND g_lbl_host = NULL;
 static HWND g_edt_host = NULL;
 static HWND g_btn_apply = NULL;
 static HWND g_txt_log = NULL;
+static HWND g_btn_clear = NULL;
+static HWND g_btn_quit = NULL;
+
 static HFONT g_font_ui = NULL;
 static HFONT g_font_bold = NULL;
 static HFONT g_font_num = NULL;
@@ -54,57 +60,75 @@ static HFONT g_font_mono = NULL;
 static COLORREF g_status_color = RGB(100, 100, 100);
 static long g_last_log_size = -1;
 
-/* Screen Adjuster canvas state */
+/* Multi-client Screen Adjuster state */
 static bool g_dragging = false;
-static bool g_hover_client = false;
+static int g_selected_slot = -1;  /* -1 = offline placeholder, 0..CM_MAX_CLIENTS-1 = connected slot */
+static int g_hover_slot = -2;     /* -2 = none */
 static double g_drag_grab_dx = 0.0;
 static double g_drag_grab_dy = 0.0;
-static int g_last_peer_w = 0;
-static int g_last_peer_h = 0;
+static unsigned int g_last_clients_sig = 0;
 
-static void get_display_sizes(int *mw, int *mh, int *cw, int *ch, bool *has_peer) {
-    int lmw = 1920, lmh = 1080;
-    cm_platform_get_screen_size(&lmw, &lmh);
-    if (lmw <= 0) lmw = 1920;
-    if (lmh <= 0) lmh = 1080;
-
-    int lcw = 0, lch = 0;
-    bool peer = cm_app_get_peer_screen(&lcw, &lch);
-    if (!peer || lcw <= 0 || lch <= 0) {
-        lcw = lmw;
-        lch = lmh;
-        peer = false;
-    }
-
-    if (mw) *mw = lmw;
-    if (mh) *mh = lmh;
-    if (cw) *cw = lcw;
-    if (ch) *ch = lch;
-    if (has_peer) *has_peer = peer;
-}
+typedef struct {
+    int slot;         /* -1 = placeholder, 0..CM_MAX_CLIENTS-1 = real client */
+    bool connected;
+    char ip[64];
+    int cw, ch;
+    cm_layout_t layout;
+    double cx, cy, cw_v, ch_v;
+    RECT rc;
+} canvas_client_t;
 
 typedef struct {
     double px_scale;
     double origin_x;
     double origin_y;
+    int mw, mh;
     RECT master_rc;
-    RECT client_rc;
-    double cx, cy, cw_v, ch_v;
-    int mw, mh, cw, ch;
-    bool has_peer;
-} canvas_geom_t;
+    int count;
+    canvas_client_t items[CM_MAX_CLIENTS];
+} canvas_scene_t;
 
-static void compute_canvas_geom(int canvas_w, int canvas_h, canvas_geom_t *g) {
-    memset(g, 0, sizeof(*g));
-    get_display_sizes(&g->mw, &g->mh, &g->cw, &g->ch, &g->has_peer);
+static void build_canvas_scene(int canvas_w, int canvas_h, canvas_scene_t *s) {
+    memset(s, 0, sizeof(*s));
+    s->mw = 1920;
+    s->mh = 1080;
+    cm_platform_get_screen_size(&s->mw, &s->mh);
+    if (s->mw <= 0) s->mw = 1920;
+    if (s->mh <= 0) s->mh = 1080;
 
-    cm_layout_t layout = {
-        .edge = g_ui_cfg.edge,
-        .edge_offset = g_ui_cfg.edge_offset,
-        .client_scale = g_ui_cfg.client_scale
-    };
-    cm_layout_normalize(&layout);
-    cm_layout_client_rect(&layout, g->mw, g->mh, g->cw, g->ch, &g->cx, &g->cy, &g->cw_v, &g->ch_v);
+    cm_client_info_t raw[CM_MAX_CLIENTS];
+    int connected_cnt = cm_app_get_clients(raw);
+
+    if (connected_cnt > 0) {
+        for (int i = 0; i < CM_MAX_CLIENTS; i++) {
+            if (!raw[i].connected) continue;
+            canvas_client_t *it = &s->items[s->count++];
+            it->slot = raw[i].slot;
+            it->connected = true;
+            snprintf(it->ip, sizeof(it->ip), "%s", raw[i].ip);
+            it->cw = raw[i].screen_w > 0 ? raw[i].screen_w : s->mw;
+            it->ch = raw[i].screen_h > 0 ? raw[i].screen_h : s->mh;
+            it->layout = raw[i].layout;
+            it->layout.client_scale = 100;
+            cm_layout_normalize(&it->layout);
+            cm_layout_client_rect(&it->layout, s->mw, s->mh, it->cw, it->ch,
+                                  &it->cx, &it->cy, &it->cw_v, &it->ch_v);
+        }
+    } else {
+        canvas_client_t *it = &s->items[0];
+        s->count = 1;
+        it->slot = -1;
+        it->connected = false;
+        it->ip[0] = '\0';
+        it->cw = s->mw;
+        it->ch = s->mh;
+        it->layout.edge = g_ui_cfg.edge;
+        it->layout.edge_offset = g_ui_cfg.edge_offset;
+        it->layout.client_scale = 100;
+        cm_layout_normalize(&it->layout);
+        cm_layout_client_rect(&it->layout, s->mw, s->mh, it->cw, it->ch,
+                              &it->cx, &it->cy, &it->cw_v, &it->ch_v);
+    }
 
     double pad = 12.0;
     double avail_w = (double)canvas_w - pad * 2.0;
@@ -112,30 +136,68 @@ static void compute_canvas_geom(int canvas_w, int canvas_h, canvas_geom_t *g) {
     if (avail_w < 40.0) avail_w = 40.0;
     if (avail_h < 40.0) avail_h = 40.0;
 
-    /* Symmetric extent around master center so master stays rock-steady while dragging */
-    double max_side_w = (double)g->mw * 0.5 + g->cw_v;
-    double max_side_h = (double)g->mh * 0.5 + g->ch_v;
-    double ref_w = (double)g->mw * 0.5 + ((double)g->mw > (double)g->cw ? (double)g->mw : (double)g->cw);
-    double ref_h = (double)g->mh * 0.5 + ((double)g->mh > (double)g->ch ? (double)g->mh : (double)g->ch);
-    if (max_side_w < ref_w) max_side_w = ref_w;
-    if (max_side_h < ref_h) max_side_h = ref_h;
+    double max_side_w = (double)s->mw * 1.5;
+    double max_side_h = (double)s->mh * 1.5;
+    for (int i = 0; i < s->count; i++) {
+        double sw = (double)s->mw * 0.5 + s->items[i].cw_v;
+        double sh = (double)s->mh * 0.5 + s->items[i].ch_v;
+        if (sw > max_side_w) max_side_w = sw;
+        if (sh > max_side_h) max_side_h = sh;
+    }
 
     double sx = avail_w / (max_side_w * 2.0);
     double sy = avail_h / (max_side_h * 2.0);
-    g->px_scale = (sx < sy) ? sx : sy;
+    s->px_scale = (sx < sy) ? sx : sy;
 
-    g->origin_x = (double)canvas_w * 0.5 - (double)g->mw * 0.5 * g->px_scale;
-    g->origin_y = (double)canvas_h * 0.5 - (double)g->mh * 0.5 * g->px_scale;
+    s->origin_x = (double)canvas_w * 0.5 - (double)s->mw * 0.5 * s->px_scale;
+    s->origin_y = (double)canvas_h * 0.5 - (double)s->mh * 0.5 * s->px_scale;
 
-    g->master_rc.left   = (LONG)lround(g->origin_x);
-    g->master_rc.top    = (LONG)lround(g->origin_y);
-    g->master_rc.right  = (LONG)lround(g->origin_x + (double)g->mw * g->px_scale);
-    g->master_rc.bottom = (LONG)lround(g->origin_y + (double)g->mh * g->px_scale);
+    s->master_rc.left   = (LONG)lround(s->origin_x);
+    s->master_rc.top    = (LONG)lround(s->origin_y);
+    s->master_rc.right  = (LONG)lround(s->origin_x + (double)s->mw * s->px_scale);
+    s->master_rc.bottom = (LONG)lround(s->origin_y + (double)s->mh * s->px_scale);
 
-    g->client_rc.left   = (LONG)lround(g->origin_x + g->cx * g->px_scale);
-    g->client_rc.top    = (LONG)lround(g->origin_y + g->cy * g->px_scale);
-    g->client_rc.right  = (LONG)lround(g->origin_x + (g->cx + g->cw_v) * g->px_scale);
-    g->client_rc.bottom = (LONG)lround(g->origin_y + (g->cy + g->ch_v) * g->px_scale);
+    for (int i = 0; i < s->count; i++) {
+        canvas_client_t *it = &s->items[i];
+        it->rc.left   = (LONG)lround(s->origin_x + it->cx * s->px_scale);
+        it->rc.top    = (LONG)lround(s->origin_y + it->cy * s->px_scale);
+        it->rc.right  = (LONG)lround(s->origin_x + (it->cx + it->cw_v) * s->px_scale);
+        it->rc.bottom = (LONG)lround(s->origin_y + (it->cy + it->ch_v) * s->px_scale);
+    }
+}
+
+static void update_arrange_info_label(void) {
+    if (!g_lbl_arr_info) return;
+    cm_client_info_t raw[CM_MAX_CLIENTS];
+    int cnt = cm_app_get_clients(raw);
+
+    if (cnt == 0) {
+        SetWindowTextW(g_lbl_arr_info, L"Drag screen 2 to set position");
+        return;
+    }
+
+    int target = g_selected_slot;
+    if (target < 0 || target >= CM_MAX_CLIENTS || !raw[target].connected) {
+        for (int i = 0; i < CM_MAX_CLIENTS; i++) {
+            if (raw[i].connected) {
+                target = i;
+                break;
+            }
+        }
+    }
+
+    if (target >= 0 && target < CM_MAX_CLIENTS && raw[target].connected) {
+        char buf[128];
+        if (raw[target].screen_w > 0 && raw[target].screen_h > 0) {
+            snprintf(buf, sizeof(buf), "Screen %d: %dx%d (%s)",
+                     target + 2, raw[target].screen_w, raw[target].screen_h, raw[target].ip);
+        } else {
+            snprintf(buf, sizeof(buf), "Screen %d: %s", target + 2, raw[target].ip);
+        }
+        wchar_t wbuf[128];
+        MultiByteToWideChar(CP_UTF8, 0, buf, -1, wbuf, 128);
+        SetWindowTextW(g_lbl_arr_info, wbuf);
+    }
 }
 
 static void draw_monitor_card(HDC hdc, RECT rc, COLORREF fill, COLORREF border,
@@ -202,65 +264,76 @@ static void paint_arrange_canvas(HWND hwnd) {
         }
     }
 
-    if (g_ui_cfg.role == ROLE_CLIENT) {
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, RGB(156, 163, 175));
-        SelectObject(hdc, g_font_ui);
-        DrawTextW(hdc, L"Display arrangement is configured on the Master", -1, &cr,
-                  DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    } else {
-        canvas_geom_t g;
-        compute_canvas_geom(w, h, &g);
+    canvas_scene_t s;
+    build_canvas_scene(w, h, &s);
 
-        wchar_t sub1[32];
-        _snwprintf(sub1, 32, L"%dx%d", g.mw, g.mh);
-        sub1[31] = L'\0';
+    wchar_t sub1[32];
+    _snwprintf(sub1, 32, L"%dx%d", s.mw, s.mh);
+    sub1[31] = L'\0';
+    draw_monitor_card(hdc, s.master_rc, RGB(37, 99, 235), RGB(147, 197, 253), L"1", sub1);
 
-        wchar_t sub2[32];
-        if (g.has_peer) {
-            _snwprintf(sub2, 32, L"%dx%d", g.cw, g.ch);
+    static const COLORREF slot_fills[CM_MAX_CLIENTS] = {
+        RGB(22, 163, 74),   /* emerald */
+        RGB(13, 148, 136),  /* teal */
+        RGB(124, 58, 237),  /* violet */
+        RGB(217, 119, 6)    /* amber */
+    };
+    static const COLORREF slot_borders[CM_MAX_CLIENTS] = {
+        RGB(134, 239, 172),
+        RGB(94, 234, 212),
+        RGB(196, 181, 253),
+        RGB(253, 224, 71)
+    };
+
+    HPEN seam_pen = CreatePen(PS_SOLID, 3, RGB(56, 189, 248));
+
+    for (int i = 0; i < s.count; i++) {
+        const canvas_client_t *it = &s.items[i];
+        int num_val = (it->slot >= 0) ? (it->slot + 2) : 2;
+        wchar_t num_str[8];
+        _snwprintf(num_str, 8, L"%d", num_val);
+        num_str[7] = L'\0';
+
+        wchar_t sub[32];
+        if (it->connected) {
+            _snwprintf(sub, 32, L"%dx%d", it->cw, it->ch);
         } else {
-            _snwprintf(sub2, 32, L"Client");
+            _snwprintf(sub, 32, L"Waiting");
         }
-        sub2[31] = L'\0';
+        sub[31] = L'\0';
 
-        draw_monitor_card(hdc, g.master_rc, RGB(37, 99, 235), RGB(147, 197, 253), L"1", sub1);
+        COLORREF fill = it->connected ? slot_fills[it->slot % CM_MAX_CLIENTS] : RGB(59, 74, 92);
+        bool is_sel = (g_dragging && g_selected_slot == it->slot) ||
+                      (g_hover_slot == it->slot) ||
+                      (it->connected && g_selected_slot == it->slot && s.count > 1);
+        COLORREF border = is_sel ? RGB(250, 204, 21)
+                          : (it->connected ? slot_borders[it->slot % CM_MAX_CLIENTS] : RGB(148, 163, 184));
 
-        COLORREF c_fill = g.has_peer ? RGB(22, 163, 74) : RGB(59, 74, 92);
-        COLORREF c_border = (g_dragging || g_hover_client) ? RGB(250, 204, 21)
-                            : (g.has_peer ? RGB(134, 239, 172) : RGB(148, 163, 184));
-        draw_monitor_card(hdc, g.client_rc, c_fill, c_border, L"2", sub2);
+        draw_monitor_card(hdc, it->rc, fill, border, num_str, sub);
 
-        /* Highlight the shared active crossing zone */
-        HPEN seam_pen = CreatePen(PS_SOLID, 3, RGB(56, 189, 248));
+        /* Highlight shared crossing seam */
         HGDIOBJ old_pen = SelectObject(hdc, seam_pen);
-        if (g_ui_cfg.edge == CM_EDGE_RIGHT || g_ui_cfg.edge == CM_EDGE_LEFT) {
-            LONG sx = (g_ui_cfg.edge == CM_EDGE_RIGHT) ? g.master_rc.right : g.master_rc.left;
-            LONG sy1 = (g.master_rc.top > g.client_rc.top) ? g.master_rc.top : g.client_rc.top;
-            LONG sy2 = (g.master_rc.bottom < g.client_rc.bottom) ? g.master_rc.bottom : g.client_rc.bottom;
+        if (it->layout.edge == CM_EDGE_RIGHT || it->layout.edge == CM_EDGE_LEFT) {
+            LONG sx = (it->layout.edge == CM_EDGE_RIGHT) ? s.master_rc.right : s.master_rc.left;
+            LONG sy1 = (s.master_rc.top > it->rc.top) ? s.master_rc.top : it->rc.top;
+            LONG sy2 = (s.master_rc.bottom < it->rc.bottom) ? s.master_rc.bottom : it->rc.bottom;
             if (sy2 > sy1) {
                 MoveToEx(hdc, sx, sy1 + 2, NULL);
                 LineTo(hdc, sx, sy2 - 2);
             }
         } else {
-            LONG sy = (g_ui_cfg.edge == CM_EDGE_BOTTOM) ? g.master_rc.bottom : g.master_rc.top;
-            LONG sx1 = (g.master_rc.left > g.client_rc.left) ? g.master_rc.left : g.client_rc.left;
-            LONG sx2 = (g.master_rc.right < g.client_rc.right) ? g.master_rc.right : g.client_rc.right;
+            LONG sy = (it->layout.edge == CM_EDGE_BOTTOM) ? s.master_rc.bottom : s.master_rc.top;
+            LONG sx1 = (s.master_rc.left > it->rc.left) ? s.master_rc.left : it->rc.left;
+            LONG sx2 = (s.master_rc.right < it->rc.right) ? s.master_rc.right : it->rc.right;
             if (sx2 > sx1) {
                 MoveToEx(hdc, sx1 + 2, sy, NULL);
                 LineTo(hdc, sx2 - 2, sy);
             }
         }
         SelectObject(hdc, old_pen);
-        DeleteObject(seam_pen);
-
-        /* Subtle hint in bottom-left */
-        RECT hint_rc = { 8, h - 18, w - 8, h - 2 };
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, RGB(148, 163, 184));
-        SelectObject(hdc, g_font_small);
-        DrawTextW(hdc, L"Drag screen 2 to position", -1, &hint_rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     }
+
+    DeleteObject(seam_pen);
 
     /* Outer border */
     HPEN border_pen = CreatePen(PS_SOLID, 1, RGB(60, 72, 86));
@@ -286,55 +359,82 @@ static LRESULT CALLBACK arrange_canvas_proc(HWND hwnd, UINT msg, WPARAM wParam, 
         case WM_ERASEBKGND:
             return 1;
         case WM_LBUTTONDOWN: {
-            if (g_ui_cfg.role == ROLE_CLIENT) return 0;
             RECT cr;
             GetClientRect(hwnd, &cr);
-            canvas_geom_t g;
-            compute_canvas_geom(cr.right - cr.left, cr.bottom - cr.top, &g);
+            canvas_scene_t s;
+            build_canvas_scene(cr.right - cr.left, cr.bottom - cr.top, &s);
 
             POINT pt = { (SHORT)LOWORD(lParam), (SHORT)HIWORD(lParam) };
-            if (PtInRect(&g.client_rc, pt)) {
-                g_dragging = true;
-                SetCapture(hwnd);
-                double mx = ((double)pt.x - g.origin_x) / g.px_scale;
-                double my = ((double)pt.y - g.origin_y) / g.px_scale;
-                g_drag_grab_dx = mx - (g.cx + g.cw_v * 0.5);
-                g_drag_grab_dy = my - (g.cy + g.ch_v * 0.5);
-                InvalidateRect(hwnd, NULL, FALSE);
+            for (int i = s.count - 1; i >= 0; i--) {
+                if (PtInRect(&s.items[i].rc, pt)) {
+                    g_dragging = true;
+                    g_selected_slot = s.items[i].slot;
+                    SetCapture(hwnd);
+                    double mx = ((double)pt.x - s.origin_x) / s.px_scale;
+                    double my = ((double)pt.y - s.origin_y) / s.px_scale;
+                    g_drag_grab_dx = mx - (s.items[i].cx + s.items[i].cw_v * 0.5);
+                    g_drag_grab_dy = my - (s.items[i].cy + s.items[i].ch_v * 0.5);
+                    update_arrange_info_label();
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    break;
+                }
             }
             return 0;
         }
         case WM_MOUSEMOVE: {
-            if (g_ui_cfg.role == ROLE_CLIENT) return 0;
             RECT cr;
             GetClientRect(hwnd, &cr);
-            canvas_geom_t g;
-            compute_canvas_geom(cr.right - cr.left, cr.bottom - cr.top, &g);
+            canvas_scene_t s;
+            build_canvas_scene(cr.right - cr.left, cr.bottom - cr.top, &s);
             POINT pt = { (SHORT)LOWORD(lParam), (SHORT)HIWORD(lParam) };
 
             if (g_dragging) {
-                double mx = ((double)pt.x - g.origin_x) / g.px_scale;
-                double my = ((double)pt.y - g.origin_y) / g.px_scale;
-                double drag_cx = mx - g_drag_grab_dx;
-                double drag_cy = my - g_drag_grab_dy;
+                const canvas_client_t *target = NULL;
+                for (int i = 0; i < s.count; i++) {
+                    if (s.items[i].slot == g_selected_slot) {
+                        target = &s.items[i];
+                        break;
+                    }
+                }
+                if (target) {
+                    double mx = ((double)pt.x - s.origin_x) / s.px_scale;
+                    double my = ((double)pt.y - s.origin_y) / s.px_scale;
+                    double drag_cx = mx - g_drag_grab_dx;
+                    double drag_cy = my - g_drag_grab_dy;
 
-                cm_edge_t new_edge = g_ui_cfg.edge;
-                int new_offset = g_ui_cfg.edge_offset;
-                cm_layout_snap_from_drag(g.mw, g.mh, g.cw, g.ch, g_ui_cfg.client_scale,
-                                         drag_cx, drag_cy, &new_edge, &new_offset);
-                if (new_edge != g_ui_cfg.edge || new_offset != g_ui_cfg.edge_offset) {
-                    g_ui_cfg.edge = new_edge;
-                    g_ui_cfg.edge_offset = new_offset;
-                    cm_app_update_layout(g_ui_cfg.edge, g_ui_cfg.edge_offset, g_ui_cfg.client_scale);
-                    InvalidateRect(hwnd, NULL, FALSE);
+                    cm_edge_t new_edge = target->layout.edge;
+                    int new_offset = target->layout.edge_offset;
+                    cm_layout_snap_from_drag(s.mw, s.mh, target->cw, target->ch, 100,
+                                             drag_cx, drag_cy, &new_edge, &new_offset);
+                    if (new_edge != target->layout.edge || new_offset != target->layout.edge_offset) {
+                        if (target->slot >= 0) {
+                            cm_app_update_client_layout(target->slot, new_edge, new_offset);
+                            cm_config_set_client_layout(&g_ui_cfg, target->ip, new_edge, new_offset);
+                            if (s.count == 1) {
+                                g_ui_cfg.edge = new_edge;
+                                g_ui_cfg.edge_offset = new_offset;
+                            }
+                        } else {
+                            g_ui_cfg.edge = new_edge;
+                            g_ui_cfg.edge_offset = new_offset;
+                            cm_app_update_client_layout(-1, new_edge, new_offset);
+                        }
+                        InvalidateRect(hwnd, NULL, FALSE);
+                    }
                 }
             } else {
-                bool hover = PtInRect(&g.client_rc, pt) != 0;
-                if (hover != g_hover_client) {
-                    g_hover_client = hover;
+                int hover = -2;
+                for (int i = s.count - 1; i >= 0; i--) {
+                    if (PtInRect(&s.items[i].rc, pt)) {
+                        hover = s.items[i].slot;
+                        break;
+                    }
+                }
+                if (hover != g_hover_slot) {
+                    g_hover_slot = hover;
                     InvalidateRect(hwnd, NULL, FALSE);
                 }
-                SetCursor(LoadCursorW(NULL, hover ? MAKEINTRESOURCEW(32646) : MAKEINTRESOURCEW(32512)));
+                SetCursor(LoadCursorW(NULL, hover != -2 ? MAKEINTRESOURCEW(32646) : MAKEINTRESOURCEW(32512)));
             }
             return 0;
         }
@@ -415,6 +515,20 @@ static void clear_logs(void) {
     if (g_txt_log) SetWindowTextW(g_txt_log, L"");
 }
 
+static unsigned int compute_clients_signature(void) {
+    cm_client_info_t raw[CM_MAX_CLIENTS];
+    cm_app_get_clients(raw);
+    unsigned int sig = 2166136261u;
+    for (int i = 0; i < CM_MAX_CLIENTS; i++) {
+        sig = (sig ^ (unsigned int)raw[i].connected) * 16777619u;
+        sig = (sig ^ (unsigned int)raw[i].screen_w) * 16777619u;
+        sig = (sig ^ (unsigned int)raw[i].screen_h) * 16777619u;
+        sig = (sig ^ (unsigned int)raw[i].layout.edge) * 16777619u;
+        sig = (sig ^ (unsigned int)(raw[i].layout.edge_offset + 200)) * 16777619u;
+    }
+    return sig;
+}
+
 static void update_status_ui(void) {
     char status[256];
     cm_app_get_status(status, sizeof(status));
@@ -441,16 +555,58 @@ static void update_status_ui(void) {
     g_nid.szTip[(sizeof(g_nid.szTip) / sizeof(wchar_t)) - 1] = L'\0';
     Shell_NotifyIconW(NIM_MODIFY, &g_nid);
 
-    /* Redraw canvas if peer screen resolution changed */
-    int pw = 0, ph = 0;
-    cm_app_get_peer_screen(&pw, &ph);
-    if (pw != g_last_peer_w || ph != g_last_peer_h) {
-        g_last_peer_w = pw;
-        g_last_peer_h = ph;
-        if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+    if (g_ui_cfg.role == ROLE_MASTER) {
+        unsigned int sig = compute_clients_signature();
+        if (sig != g_last_clients_sig) {
+            g_last_clients_sig = sig;
+            update_arrange_info_label();
+            if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
+        }
     }
 
     refresh_log_box();
+}
+
+static void apply_role_layout(void) {
+    BOOL is_master = (g_ui_cfg.role == ROLE_MASTER);
+    int show_arr = is_master ? SW_SHOW : SW_HIDE;
+    int show_host = is_master ? SW_HIDE : SW_SHOW;
+
+    ShowWindow(g_grp_arr, show_arr);
+    ShowWindow(g_canvas, show_arr);
+    ShowWindow(g_lbl_arr_info, show_arr);
+    ShowWindow(g_btn_reset, show_arr);
+
+    ShowWindow(g_lbl_host, show_host);
+    ShowWindow(g_edt_host, show_host);
+    ShowWindow(g_btn_apply, show_host);
+
+    int set_y = is_master ? 232 : 38;
+    int set_h = is_master ? 84 : 114;
+    int log_y = set_y + set_h + 10;
+    int log_h = 122;
+    int btn_y = log_y + log_h + 10;
+    int win_h = btn_y + 38;
+
+    MoveWindow(g_grp_set, 16, set_y, 408, set_h, TRUE);
+    MoveWindow(g_rad_master, 30, set_y + 22, 180, 22, TRUE);
+    MoveWindow(g_rad_client, 224, set_y + 22, 180, 22, TRUE);
+    MoveWindow(g_chk_swap, 30, set_y + 50, 180, 22, TRUE);
+
+    MoveWindow(g_lbl_host, 30, set_y + 80, 72, 20, TRUE);
+    MoveWindow(g_edt_host, 106, set_y + 77, 222, 24, TRUE);
+    MoveWindow(g_btn_apply, 336, set_y + 76, 76, 26, TRUE);
+
+    MoveWindow(g_txt_log, 16, log_y, 408, log_h, TRUE);
+    MoveWindow(g_btn_clear, 16, btn_y, 92, 28, TRUE);
+    MoveWindow(g_btn_quit, 340, btn_y, 84, 28, TRUE);
+
+    DWORD style = (DWORD)GetWindowLongPtrW(g_hwnd, GWL_STYLE);
+    RECT rc = { 0, 0, 440, win_h };
+    AdjustWindowRect(&rc, style, FALSE);
+    SetWindowPos(g_hwnd, NULL, 0, 0, rc.right - rc.left, rc.bottom - rc.top,
+                 SWP_NOMOVE | SWP_NOZORDER);
+    InvalidateRect(g_hwnd, NULL, TRUE);
 }
 
 static void sync_controls_from_cfg(void) {
@@ -461,33 +617,17 @@ static void sync_controls_from_cfg(void) {
     SendMessageW(g_rad_client, BM_SETCHECK, is_client ? BST_CHECKED : BST_UNCHECKED, 0);
     SendMessageW(g_chk_swap, BM_SETCHECK, g_ui_cfg.swap_cmd_ctrl ? BST_CHECKED : BST_UNCHECKED, 0);
 
-    int scale = cm_layout_clamp_i(g_ui_cfg.client_scale > 0 ? g_ui_cfg.client_scale : 100, 50, 200);
-    g_ui_cfg.client_scale = scale;
-    if (g_sld_scale) {
-        SendMessageW(g_sld_scale, TBM_SETPOS, TRUE, scale);
-        EnableWindow(g_sld_scale, is_master);
-    }
-    if (g_lbl_scale) {
-        wchar_t sbuf[16];
-        _snwprintf(sbuf, 16, L"%d%%", scale);
-        sbuf[15] = L'\0';
-        SetWindowTextW(g_lbl_scale, sbuf);
-        EnableWindow(g_lbl_scale, is_master);
-    }
-    if (g_btn_reset) {
-        EnableWindow(g_btn_reset, is_master);
-    }
-    if (g_canvas) {
-        InvalidateRect(g_canvas, NULL, FALSE);
-    }
-
     if (g_edt_host) {
         wchar_t whost[128];
         const char *host = g_ui_cfg.peer_host[0] ? g_ui_cfg.peer_host : "auto";
         MultiByteToWideChar(CP_UTF8, 0, host, -1, whost, 128);
         SetWindowTextW(g_edt_host, whost);
-        EnableWindow(g_edt_host, is_client);
-        EnableWindow(g_btn_apply, is_client);
+    }
+
+    apply_role_layout();
+    update_arrange_info_label();
+    if (g_canvas && is_master) {
+        InvalidateRect(g_canvas, NULL, FALSE);
     }
 }
 
@@ -554,83 +694,73 @@ static void create_controls(HWND hwnd, HINSTANCE hinst) {
                                  WS_CHILD | WS_VISIBLE,
                                  16, 12, 408, 22, hwnd, (HMENU)IDC_STATUS, hinst, NULL);
 
-    /* Screen Arrangement group */
-    HWND grp_arr = CreateWindowW(L"BUTTON", L"Screen Arrangement",
-                                 WS_CHILD | WS_VISIBLE | BS_GROUPBOX,
-                                 16, 38, 408, 190, hwnd, NULL, hinst, NULL);
+    /* Screen Arrangement group (Master only) */
+    g_grp_arr = CreateWindowW(L"BUTTON", L"Screen Arrangement",
+                              WS_CHILD | WS_VISIBLE | BS_GROUPBOX,
+                              16, 38, 408, 186, hwnd, (HMENU)IDC_GRP_ARR, hinst, NULL);
 
     g_canvas = CreateWindowW(L"CrossMouseArrangeCanvas", L"",
                              WS_CHILD | WS_VISIBLE,
-                             28, 58, 384, 128, hwnd, (HMENU)IDC_ARRANGE_CANVAS, hinst, NULL);
+                             28, 58, 384, 126, hwnd, (HMENU)IDC_ARRANGE_CANVAS, hinst, NULL);
 
-    HWND lbl_sc_title = CreateWindowW(L"STATIC", L"Client Size:",
-                                      WS_CHILD | WS_VISIBLE,
-                                      28, 196, 68, 20, hwnd, NULL, hinst, NULL);
-
-    g_sld_scale = CreateWindowW(TRACKBAR_CLASSW, L"",
-                                WS_CHILD | WS_VISIBLE | TBS_HORZ | TBS_NOTICKS,
-                                98, 194, 184, 24, hwnd, (HMENU)IDC_SCALE_SLIDER, hinst, NULL);
-    SendMessageW(g_sld_scale, TBM_SETRANGE, TRUE, MAKELONG(50, 200));
-    SendMessageW(g_sld_scale, TBM_SETPAGESIZE, 0, 10);
-
-    g_lbl_scale = CreateWindowW(L"STATIC", L"100%",
-                                WS_CHILD | WS_VISIBLE | SS_RIGHT,
-                                286, 196, 40, 20, hwnd, (HMENU)IDC_SCALE_LABEL, hinst, NULL);
+    g_lbl_arr_info = CreateWindowW(L"STATIC", L"Drag screen 2 to set position",
+                                   WS_CHILD | WS_VISIBLE | SS_ENDELLIPSIS,
+                                   28, 194, 300, 20, hwnd, (HMENU)IDC_ARR_INFO, hinst, NULL);
 
     g_btn_reset = CreateWindowW(L"BUTTON", L"Reset",
                                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                336, 193, 76, 25, hwnd, (HMENU)IDC_RESET_LAYOUT_BTN, hinst, NULL);
+                                336, 190, 76, 25, hwnd, (HMENU)IDC_RESET_LAYOUT_BTN, hinst, NULL);
 
     /* Settings group */
-    HWND grp_set = CreateWindowW(L"BUTTON", L"Settings",
-                                 WS_CHILD | WS_VISIBLE | BS_GROUPBOX,
-                                 16, 236, 408, 114, hwnd, NULL, hinst, NULL);
+    g_grp_set = CreateWindowW(L"BUTTON", L"Settings",
+                              WS_CHILD | WS_VISIBLE | BS_GROUPBOX,
+                              16, 232, 408, 84, hwnd, (HMENU)IDC_GRP_SET, hinst, NULL);
 
     g_rad_master = CreateWindowW(L"BUTTON", L"Master (Share this PC)",
                                  WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON | WS_GROUP,
-                                 30, 258, 180, 22, hwnd, (HMENU)IDC_RADIO_MASTER, hinst, NULL);
+                                 30, 254, 180, 22, hwnd, (HMENU)IDC_RADIO_MASTER, hinst, NULL);
 
     g_rad_client = CreateWindowW(L"BUTTON", L"Client (Auto-connect)",
                                  WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON,
-                                 224, 258, 180, 22, hwnd, (HMENU)IDC_RADIO_CLIENT, hinst, NULL);
+                                 224, 254, 180, 22, hwnd, (HMENU)IDC_RADIO_CLIENT, hinst, NULL);
 
     g_chk_swap = CreateWindowW(L"BUTTON", L"Swap Ctrl <-> Cmd",
                                WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
-                               30, 286, 180, 22, hwnd, (HMENU)IDC_SWAP_CHK, hinst, NULL);
+                               30, 282, 180, 22, hwnd, (HMENU)IDC_SWAP_CHK, hinst, NULL);
 
-    HWND lbl_host = CreateWindowW(L"STATIC", L"Master IP:",
-                                  WS_CHILD | WS_VISIBLE,
-                                  30, 316, 72, 20, hwnd, NULL, hinst, NULL);
+    g_lbl_host = CreateWindowW(L"STATIC", L"Master IP:",
+                               WS_CHILD | WS_VISIBLE,
+                               30, 312, 72, 20, hwnd, (HMENU)IDC_HOST_LABEL, hinst, NULL);
 
     g_edt_host = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"auto",
                                  WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL,
-                                 106, 313, 222, 24, hwnd, (HMENU)IDC_HOST_EDIT, hinst, NULL);
+                                 106, 309, 222, 24, hwnd, (HMENU)IDC_HOST_EDIT, hinst, NULL);
 
     g_btn_apply = CreateWindowW(L"BUTTON", L"Connect",
                                 WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                336, 312, 76, 26, hwnd, (HMENU)IDC_APPLY_BTN, hinst, NULL);
+                                336, 308, 76, 26, hwnd, (HMENU)IDC_APPLY_BTN, hinst, NULL);
 
     /* Logs & footer */
     g_txt_log = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                 WS_CHILD | WS_VISIBLE | WS_VSCROLL |
                                 ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
-                                16, 360, 408, 118, hwnd, (HMENU)IDC_LOG_BOX, hinst, NULL);
+                                16, 326, 408, 122, hwnd, (HMENU)IDC_LOG_BOX, hinst, NULL);
 
-    HWND btn_clear = CreateWindowW(L"BUTTON", L"Clear Logs",
-                                   WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                   16, 488, 92, 28, hwnd, (HMENU)IDC_CLEAR_BTN, hinst, NULL);
+    g_btn_clear = CreateWindowW(L"BUTTON", L"Clear Logs",
+                                WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                16, 458, 92, 28, hwnd, (HMENU)IDC_CLEAR_BTN, hinst, NULL);
 
-    HWND btn_quit = CreateWindowW(L"BUTTON", L"Quit",
-                                  WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                                  340, 488, 84, 28, hwnd, (HMENU)IDC_QUIT_BTN, hinst, NULL);
+    g_btn_quit = CreateWindowW(L"BUTTON", L"Quit",
+                               WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                               340, 458, 84, 28, hwnd, (HMENU)IDC_QUIT_BTN, hinst, NULL);
 
     SendMessageW(g_lbl_status, WM_SETFONT, (WPARAM)g_font_bold, TRUE);
     SendMessageW(g_txt_log, WM_SETFONT, (WPARAM)g_font_mono, TRUE);
 
     HWND ui_ctrls[] = {
-        grp_arr, lbl_sc_title, g_lbl_scale, g_btn_reset,
-        grp_set, g_rad_master, g_rad_client, g_chk_swap,
-        lbl_host, g_edt_host, g_btn_apply, btn_clear, btn_quit
+        g_grp_arr, g_lbl_arr_info, g_btn_reset,
+        g_grp_set, g_rad_master, g_rad_client, g_chk_swap,
+        g_lbl_host, g_edt_host, g_btn_apply, g_btn_clear, g_btn_quit
     };
     for (size_t i = 0; i < sizeof(ui_ctrls) / sizeof(ui_ctrls[0]); i++) {
         SendMessageW(ui_ctrls[i], WM_SETFONT, (WPARAM)g_font_ui, TRUE);
@@ -651,25 +781,6 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                 update_status_ui();
             }
             return 0;
-        case WM_HSCROLL: {
-            if ((HWND)lParam == g_sld_scale) {
-                int pos = (int)SendMessageW(g_sld_scale, TBM_GETPOS, 0, 0);
-                pos = cm_layout_clamp_i(pos, 50, 200);
-                if (pos != g_ui_cfg.client_scale) {
-                    g_ui_cfg.client_scale = pos;
-                    wchar_t sbuf[16];
-                    _snwprintf(sbuf, 16, L"%d%%", pos);
-                    sbuf[15] = L'\0';
-                    SetWindowTextW(g_lbl_scale, sbuf);
-                    cm_app_update_layout(g_ui_cfg.edge, g_ui_cfg.edge_offset, g_ui_cfg.client_scale);
-                    if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
-                }
-                if (LOWORD(wParam) == TB_ENDTRACK) {
-                    cm_config_save(&g_ui_cfg);
-                }
-            }
-            return 0;
-        }
         case WM_CTLCOLORSTATIC: {
             HWND target = (HWND)lParam;
             HDC hdc = (HDC)wParam;
@@ -694,12 +805,25 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             } else if (id == IDC_CLEAR_BTN && code == BN_CLICKED) {
                 clear_logs();
             } else if (id == IDC_RESET_LAYOUT_BTN && code == BN_CLICKED) {
+                static const cm_edge_t def_edges[CM_MAX_CLIENTS] = {
+                    CM_EDGE_RIGHT, CM_EDGE_LEFT, CM_EDGE_TOP, CM_EDGE_BOTTOM
+                };
+                cm_client_info_t raw[CM_MAX_CLIENTS];
+                int cnt = cm_app_get_clients(raw);
+                if (cnt > 0) {
+                    int idx = 0;
+                    for (int i = 0; i < CM_MAX_CLIENTS; i++) {
+                        if (!raw[i].connected) continue;
+                        cm_edge_t e = def_edges[idx % CM_MAX_CLIENTS];
+                        idx++;
+                        cm_app_update_client_layout(i, e, 0);
+                        cm_config_set_client_layout(&g_ui_cfg, raw[i].ip, e, 0);
+                    }
+                }
                 g_ui_cfg.edge = CM_EDGE_RIGHT;
                 g_ui_cfg.edge_offset = 0;
-                g_ui_cfg.client_scale = 100;
-                sync_controls_from_cfg();
-                cm_app_update_layout(g_ui_cfg.edge, g_ui_cfg.edge_offset, g_ui_cfg.client_scale);
                 cm_config_save(&g_ui_cfg);
+                if (g_canvas) InvalidateRect(g_canvas, NULL, FALSE);
             } else if (id == IDC_RADIO_MASTER && code == BN_CLICKED) {
                 g_ui_cfg.role = ROLE_MASTER;
                 sync_controls_from_cfg();
@@ -742,11 +866,6 @@ int cm_ui_run(cm_config_t *initial_cfg) {
         setvbuf(stderr, NULL, _IOLBF, 0);
     }
 
-    INITCOMMONCONTROLSEX icc;
-    icc.dwSize = sizeof(icc);
-    icc.dwICC = ICC_BAR_CLASSES;
-    InitCommonControlsEx(&icc);
-
     g_ui_cfg = *initial_cfg;
     if (g_ui_cfg.role == ROLE_NONE) {
         g_ui_cfg.role = ROLE_CLIENT;
@@ -778,7 +897,7 @@ int cm_ui_run(cm_config_t *initial_cfg) {
     RegisterClassW(&wc);
 
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT rc = { 0, 0, 440, 528 };
+    RECT rc = { 0, 0, 440, 496 };
     AdjustWindowRect(&rc, style, FALSE);
 
     g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"CrossMouse", style,

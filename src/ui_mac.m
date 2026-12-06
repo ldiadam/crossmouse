@@ -11,48 +11,66 @@
 static cm_config_t g_ui_cfg;
 
 typedef struct {
+    int slot;
+    bool connected;
+    char ip[64];
+    int cw, ch;
+    cm_layout_t layout;
+    double cx, cy, cw_v, ch_v;
+    NSRect rc;
+} mac_canvas_client_t;
+
+typedef struct {
     double px_scale;
     double origin_x;
     double origin_y;
+    int mw, mh;
     NSRect master_rc;
-    NSRect client_rc;
-    double cx, cy, cw_v, ch_v;
-    int mw, mh, cw, ch;
-    bool has_peer;
-} mac_canvas_geom_t;
+    int count;
+    mac_canvas_client_t items[CM_MAX_CLIENTS];
+} mac_canvas_scene_t;
 
-static void mac_get_display_sizes(int *mw, int *mh, int *cw, int *ch, bool *has_peer) {
-    int lmw = 1920, lmh = 1080;
-    cm_platform_get_screen_size(&lmw, &lmh);
-    if (lmw <= 0) lmw = 1920;
-    if (lmh <= 0) lmh = 1080;
+static void mac_build_canvas_scene(CGFloat canvas_w, CGFloat canvas_h, mac_canvas_scene_t *s) {
+    memset(s, 0, sizeof(*s));
+    s->mw = 1920;
+    s->mh = 1080;
+    cm_platform_get_screen_size(&s->mw, &s->mh);
+    if (s->mw <= 0) s->mw = 1920;
+    if (s->mh <= 0) s->mh = 1080;
 
-    int lcw = 0, lch = 0;
-    bool peer = cm_app_get_peer_screen(&lcw, &lch);
-    if (!peer || lcw <= 0 || lch <= 0) {
-        lcw = lmw;
-        lch = lmh;
-        peer = false;
+    cm_client_info_t raw[CM_MAX_CLIENTS];
+    int connected_cnt = cm_app_get_clients(raw);
+
+    if (connected_cnt > 0) {
+        for (int i = 0; i < CM_MAX_CLIENTS; i++) {
+            if (!raw[i].connected) continue;
+            mac_canvas_client_t *it = &s->items[s->count++];
+            it->slot = raw[i].slot;
+            it->connected = true;
+            snprintf(it->ip, sizeof(it->ip), "%s", raw[i].ip);
+            it->cw = raw[i].screen_w > 0 ? raw[i].screen_w : s->mw;
+            it->ch = raw[i].screen_h > 0 ? raw[i].screen_h : s->mh;
+            it->layout = raw[i].layout;
+            it->layout.client_scale = 100;
+            cm_layout_normalize(&it->layout);
+            cm_layout_client_rect(&it->layout, s->mw, s->mh, it->cw, it->ch,
+                                  &it->cx, &it->cy, &it->cw_v, &it->ch_v);
+        }
+    } else {
+        mac_canvas_client_t *it = &s->items[0];
+        s->count = 1;
+        it->slot = -1;
+        it->connected = false;
+        it->ip[0] = '\0';
+        it->cw = s->mw;
+        it->ch = s->mh;
+        it->layout.edge = g_ui_cfg.edge;
+        it->layout.edge_offset = g_ui_cfg.edge_offset;
+        it->layout.client_scale = 100;
+        cm_layout_normalize(&it->layout);
+        cm_layout_client_rect(&it->layout, s->mw, s->mh, it->cw, it->ch,
+                              &it->cx, &it->cy, &it->cw_v, &it->ch_v);
     }
-
-    if (mw) *mw = lmw;
-    if (mh) *mh = lmh;
-    if (cw) *cw = lcw;
-    if (ch) *ch = lch;
-    if (has_peer) *has_peer = peer;
-}
-
-static void mac_compute_canvas_geom(CGFloat canvas_w, CGFloat canvas_h, mac_canvas_geom_t *g) {
-    memset(g, 0, sizeof(*g));
-    mac_get_display_sizes(&g->mw, &g->mh, &g->cw, &g->ch, &g->has_peer);
-
-    cm_layout_t layout = {
-        .edge = g_ui_cfg.edge,
-        .edge_offset = g_ui_cfg.edge_offset,
-        .client_scale = g_ui_cfg.client_scale
-    };
-    cm_layout_normalize(&layout);
-    cm_layout_client_rect(&layout, g->mw, g->mh, g->cw, g->ch, &g->cx, &g->cy, &g->cw_v, &g->ch_v);
 
     double pad = 12.0;
     double avail_w = (double)canvas_w - pad * 2.0;
@@ -60,40 +78,55 @@ static void mac_compute_canvas_geom(CGFloat canvas_w, CGFloat canvas_h, mac_canv
     if (avail_w < 40.0) avail_w = 40.0;
     if (avail_h < 40.0) avail_h = 40.0;
 
-    double max_side_w = (double)g->mw * 0.5 + g->cw_v;
-    double max_side_h = (double)g->mh * 0.5 + g->ch_v;
-    double ref_w = (double)g->mw * 0.5 + ((double)g->mw > (double)g->cw ? (double)g->mw : (double)g->cw);
-    double ref_h = (double)g->mh * 0.5 + ((double)g->mh > (double)g->ch ? (double)g->mh : (double)g->ch);
-    if (max_side_w < ref_w) max_side_w = ref_w;
-    if (max_side_h < ref_h) max_side_h = ref_h;
+    double max_side_w = (double)s->mw * 1.5;
+    double max_side_h = (double)s->mh * 1.5;
+    for (int i = 0; i < s->count; i++) {
+        double sw = (double)s->mw * 0.5 + s->items[i].cw_v;
+        double sh = (double)s->mh * 0.5 + s->items[i].ch_v;
+        if (sw > max_side_w) max_side_w = sw;
+        if (sh > max_side_h) max_side_h = sh;
+    }
 
     double sx = avail_w / (max_side_w * 2.0);
     double sy = avail_h / (max_side_h * 2.0);
-    g->px_scale = (sx < sy) ? sx : sy;
+    s->px_scale = (sx < sy) ? sx : sy;
 
-    g->origin_x = (double)canvas_w * 0.5 - (double)g->mw * 0.5 * g->px_scale;
-    g->origin_y = (double)canvas_h * 0.5 - (double)g->mh * 0.5 * g->px_scale;
+    s->origin_x = (double)canvas_w * 0.5 - (double)s->mw * 0.5 * s->px_scale;
+    s->origin_y = (double)canvas_h * 0.5 - (double)s->mh * 0.5 * s->px_scale;
 
-    g->master_rc = NSMakeRect(
-        (CGFloat)g->origin_x,
-        (CGFloat)g->origin_y,
-        (CGFloat)((double)g->mw * g->px_scale),
-        (CGFloat)((double)g->mh * g->px_scale));
+    s->master_rc = NSMakeRect(
+        (CGFloat)s->origin_x,
+        (CGFloat)s->origin_y,
+        (CGFloat)((double)s->mw * s->px_scale),
+        (CGFloat)((double)s->mh * s->px_scale));
 
-    g->client_rc = NSMakeRect(
-        (CGFloat)(g->origin_x + g->cx * g->px_scale),
-        (CGFloat)(g->origin_y + g->cy * g->px_scale),
-        (CGFloat)(g->cw_v * g->px_scale),
-        (CGFloat)(g->ch_v * g->px_scale));
+    for (int i = 0; i < s->count; i++) {
+        mac_canvas_client_t *it = &s->items[i];
+        it->rc = NSMakeRect(
+            (CGFloat)(s->origin_x + it->cx * s->px_scale),
+            (CGFloat)(s->origin_y + it->cy * s->px_scale),
+            (CGFloat)(it->cw_v * s->px_scale),
+            (CGFloat)(it->ch_v * s->px_scale));
+    }
 }
 
 @interface CMArrangeView : NSView
 @property (assign, nonatomic) BOOL dragging;
+@property (assign, nonatomic) int selectedSlot;
 @property (assign, nonatomic) double grabDx;
 @property (assign, nonatomic) double grabDy;
+@property (copy, nonatomic) void (^onSelectionChanged)(void);
 @end
 
 @implementation CMArrangeView
+
+- (instancetype)initWithFrame:(NSRect)frameRect {
+    self = [super initWithFrame:frameRect];
+    if (self) {
+        _selectedSlot = -1;
+    }
+    return self;
+}
 
 - (BOOL)isFlipped {
     return YES;
@@ -140,12 +173,10 @@ static void mac_compute_canvas_geom(CGFloat canvas_w, CGFloat canvas_h, mac_canv
     (void)dirtyRect;
     NSRect b = self.bounds;
 
-    /* Background */
     NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:b xRadius:6.0 yRadius:6.0];
     [[NSColor colorWithRed:0.10 green:0.12 blue:0.15 alpha:1.0] setFill];
     [bg fill];
 
-    /* Subtle dot grid */
     [[NSColor colorWithRed:0.18 green:0.21 blue:0.26 alpha:1.0] setFill];
     for (CGFloat y = 14.0; y < b.size.height; y += 16.0) {
         for (CGFloat x = 14.0; x < b.size.width; x += 16.0) {
@@ -153,117 +184,137 @@ static void mac_compute_canvas_geom(CGFloat canvas_w, CGFloat canvas_h, mac_canv
         }
     }
 
-    if (g_ui_cfg.role == ROLE_CLIENT) {
-        NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
-        ps.alignment = NSTextAlignmentCenter;
-        NSDictionary *attrs = @{
-            NSFontAttributeName: [NSFont systemFontOfSize:12 weight:NSFontWeightRegular],
-            NSForegroundColorAttributeName: [NSColor colorWithRed:0.61 green:0.64 blue:0.69 alpha:1.0],
-            NSParagraphStyleAttributeName: ps
-        };
-        [@"Display arrangement is configured on the Master"
-            drawInRect:NSMakeRect(8.0, (b.size.height - 18.0) * 0.5, b.size.width - 16.0, 18.0)
-            withAttributes:attrs];
-    } else {
-        mac_canvas_geom_t g;
-        mac_compute_canvas_geom(b.size.width, b.size.height, &g);
+    mac_canvas_scene_t s;
+    mac_build_canvas_scene(b.size.width, b.size.height, &s);
 
-        NSString *sub1 = [NSString stringWithFormat:@"%dx%d", g.mw, g.mh];
-        NSString *sub2 = g.has_peer
-            ? [NSString stringWithFormat:@"%dx%d", g.cw, g.ch]
-            : @"Client";
+    NSString *sub1 = [NSString stringWithFormat:@"%dx%d", s.mw, s.mh];
+    [self drawCard:s.master_rc
+              fill:[NSColor colorWithRed:0.15 green:0.39 blue:0.92 alpha:1.0]
+            border:[NSColor colorWithRed:0.58 green:0.77 blue:0.99 alpha:1.0]
+               num:@"1"
+               sub:sub1];
 
-        [self drawCard:g.master_rc
-                  fill:[NSColor colorWithRed:0.15 green:0.39 blue:0.92 alpha:1.0]
-                border:[NSColor colorWithRed:0.58 green:0.77 blue:0.99 alpha:1.0]
-                   num:@"1"
-                   sub:sub1];
+    NSArray<NSColor *> *fills = @[
+        [NSColor colorWithRed:0.09 green:0.64 blue:0.29 alpha:1.0],
+        [NSColor colorWithRed:0.05 green:0.58 blue:0.53 alpha:1.0],
+        [NSColor colorWithRed:0.49 green:0.23 blue:0.93 alpha:1.0],
+        [NSColor colorWithRed:0.85 green:0.47 blue:0.02 alpha:1.0]
+    ];
+    NSArray<NSColor *> *borders = @[
+        [NSColor colorWithRed:0.53 green:0.94 blue:0.67 alpha:1.0],
+        [NSColor colorWithRed:0.37 green:0.92 blue:0.83 alpha:1.0],
+        [NSColor colorWithRed:0.77 green:0.71 blue:0.99 alpha:1.0],
+        [NSColor colorWithRed:0.99 green:0.88 blue:0.28 alpha:1.0]
+    ];
 
-        NSColor *cFill = g.has_peer
-            ? [NSColor colorWithRed:0.09 green:0.64 blue:0.29 alpha:1.0]
+    for (int i = 0; i < s.count; i++) {
+        const mac_canvas_client_t *it = &s.items[i];
+        int numVal = (it->slot >= 0) ? (it->slot + 2) : 2;
+        NSString *numStr = [NSString stringWithFormat:@"%d", numVal];
+        NSString *sub = it->connected
+            ? [NSString stringWithFormat:@"%dx%d", it->cw, it->ch]
+            : @"Waiting";
+
+        NSColor *cFill = it->connected
+            ? fills[(NSUInteger)(it->slot % CM_MAX_CLIENTS)]
             : [NSColor colorWithRed:0.23 green:0.29 blue:0.36 alpha:1.0];
-        NSColor *cBorder = self.dragging
+        BOOL isSel = (self.dragging && self.selectedSlot == it->slot) ||
+                     (it->connected && self.selectedSlot == it->slot && s.count > 1);
+        NSColor *cBorder = isSel
             ? [NSColor colorWithRed:0.98 green:0.80 blue:0.08 alpha:1.0]
-            : (g.has_peer
-                ? [NSColor colorWithRed:0.53 green:0.94 blue:0.67 alpha:1.0]
+            : (it->connected
+                ? borders[(NSUInteger)(it->slot % CM_MAX_CLIENTS)]
                 : [NSColor colorWithRed:0.58 green:0.64 blue:0.72 alpha:1.0]);
 
-        [self drawCard:g.client_rc fill:cFill border:cBorder num:@"2" sub:sub2];
+        [self drawCard:it->rc fill:cFill border:cBorder num:numStr sub:sub];
 
-        /* Shared active crossing zone highlight */
+        /* Shared crossing seam */
         NSBezierPath *seam = [NSBezierPath bezierPath];
         seam.lineWidth = 3.0;
         [[NSColor colorWithRed:0.22 green:0.74 blue:0.97 alpha:1.0] setStroke];
-        if (g_ui_cfg.edge == CM_EDGE_RIGHT || g_ui_cfg.edge == CM_EDGE_LEFT) {
-            CGFloat sx = (g_ui_cfg.edge == CM_EDGE_RIGHT) ? NSMaxX(g.master_rc) : NSMinX(g.master_rc);
-            CGFloat sy1 = MAX(NSMinY(g.master_rc), NSMinY(g.client_rc));
-            CGFloat sy2 = MIN(NSMaxY(g.master_rc), NSMaxY(g.client_rc));
+        if (it->layout.edge == CM_EDGE_RIGHT || it->layout.edge == CM_EDGE_LEFT) {
+            CGFloat sx = (it->layout.edge == CM_EDGE_RIGHT) ? NSMaxX(s.master_rc) : NSMinX(s.master_rc);
+            CGFloat sy1 = MAX(NSMinY(s.master_rc), NSMinY(it->rc));
+            CGFloat sy2 = MIN(NSMaxY(s.master_rc), NSMaxY(it->rc));
             if (sy2 > sy1) {
                 [seam moveToPoint:NSMakePoint(sx, sy1 + 2.0)];
                 [seam lineToPoint:NSMakePoint(sx, sy2 - 2.0)];
                 [seam stroke];
             }
         } else {
-            CGFloat sy = (g_ui_cfg.edge == CM_EDGE_BOTTOM) ? NSMaxY(g.master_rc) : NSMinY(g.master_rc);
-            CGFloat sx1 = MAX(NSMinX(g.master_rc), NSMinX(g.client_rc));
-            CGFloat sx2 = MIN(NSMaxX(g.master_rc), NSMaxX(g.client_rc));
+            CGFloat sy = (it->layout.edge == CM_EDGE_BOTTOM) ? NSMaxY(s.master_rc) : NSMinY(s.master_rc);
+            CGFloat sx1 = MAX(NSMinX(s.master_rc), NSMinX(it->rc));
+            CGFloat sx2 = MIN(NSMaxX(s.master_rc), NSMaxX(it->rc));
             if (sx2 > sx1) {
                 [seam moveToPoint:NSMakePoint(sx1 + 2.0, sy)];
                 [seam lineToPoint:NSMakePoint(sx2 - 2.0, sy)];
                 [seam stroke];
             }
         }
-
-        NSDictionary *hintAttrs = @{
-            NSFontAttributeName: [NSFont systemFontOfSize:10 weight:NSFontWeightRegular],
-            NSForegroundColorAttributeName: [NSColor colorWithRed:0.58 green:0.64 blue:0.72 alpha:0.9]
-        };
-        [@"Drag screen 2 to position"
-            drawInRect:NSMakeRect(8.0, b.size.height - 17.0, b.size.width - 16.0, 14.0)
-            withAttributes:hintAttrs];
     }
 
-    /* Outer border */
     [[NSColor colorWithRed:0.24 green:0.28 blue:0.34 alpha:1.0] setStroke];
     bg.lineWidth = 1.0;
     [bg stroke];
 }
 
 - (void)mouseDown:(NSEvent *)event {
-    if (g_ui_cfg.role == ROLE_CLIENT) return;
     NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
-    mac_canvas_geom_t g;
-    mac_compute_canvas_geom(self.bounds.size.width, self.bounds.size.height, &g);
+    mac_canvas_scene_t s;
+    mac_build_canvas_scene(self.bounds.size.width, self.bounds.size.height, &s);
 
-    if (NSPointInRect(pt, g.client_rc)) {
-        self.dragging = YES;
-        double mx = ((double)pt.x - g.origin_x) / g.px_scale;
-        double my = ((double)pt.y - g.origin_y) / g.px_scale;
-        self.grabDx = mx - (g.cx + g.cw_v * 0.5);
-        self.grabDy = my - (g.cy + g.ch_v * 0.5);
-        [self setNeedsDisplay:YES];
+    for (int i = s.count - 1; i >= 0; i--) {
+        if (NSPointInRect(pt, s.items[i].rc)) {
+            self.dragging = YES;
+            self.selectedSlot = s.items[i].slot;
+            double mx = ((double)pt.x - s.origin_x) / s.px_scale;
+            double my = ((double)pt.y - s.origin_y) / s.px_scale;
+            self.grabDx = mx - (s.items[i].cx + s.items[i].cw_v * 0.5);
+            self.grabDy = my - (s.items[i].cy + s.items[i].ch_v * 0.5);
+            if (self.onSelectionChanged) self.onSelectionChanged();
+            [self setNeedsDisplay:YES];
+            break;
+        }
     }
 }
 
 - (void)mouseDragged:(NSEvent *)event {
-    if (!self.dragging || g_ui_cfg.role == ROLE_CLIENT) return;
+    if (!self.dragging) return;
     NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
-    mac_canvas_geom_t g;
-    mac_compute_canvas_geom(self.bounds.size.width, self.bounds.size.height, &g);
+    mac_canvas_scene_t s;
+    mac_build_canvas_scene(self.bounds.size.width, self.bounds.size.height, &s);
 
-    double mx = ((double)pt.x - g.origin_x) / g.px_scale;
-    double my = ((double)pt.y - g.origin_y) / g.px_scale;
+    const mac_canvas_client_t *target = NULL;
+    for (int i = 0; i < s.count; i++) {
+        if (s.items[i].slot == self.selectedSlot) {
+            target = &s.items[i];
+            break;
+        }
+    }
+    if (!target) return;
+
+    double mx = ((double)pt.x - s.origin_x) / s.px_scale;
+    double my = ((double)pt.y - s.origin_y) / s.px_scale;
     double drag_cx = mx - self.grabDx;
     double drag_cy = my - self.grabDy;
 
-    cm_edge_t new_edge = g_ui_cfg.edge;
-    int new_offset = g_ui_cfg.edge_offset;
-    cm_layout_snap_from_drag(g.mw, g.mh, g.cw, g.ch, g_ui_cfg.client_scale,
+    cm_edge_t new_edge = target->layout.edge;
+    int new_offset = target->layout.edge_offset;
+    cm_layout_snap_from_drag(s.mw, s.mh, target->cw, target->ch, 100,
                              drag_cx, drag_cy, &new_edge, &new_offset);
-    if (new_edge != g_ui_cfg.edge || new_offset != g_ui_cfg.edge_offset) {
-        g_ui_cfg.edge = new_edge;
-        g_ui_cfg.edge_offset = new_offset;
-        cm_app_update_layout(g_ui_cfg.edge, g_ui_cfg.edge_offset, g_ui_cfg.client_scale);
+    if (new_edge != target->layout.edge || new_offset != target->layout.edge_offset) {
+        if (target->slot >= 0) {
+            cm_app_update_client_layout(target->slot, new_edge, new_offset);
+            cm_config_set_client_layout(&g_ui_cfg, target->ip, new_edge, new_offset);
+            if (s.count == 1) {
+                g_ui_cfg.edge = new_edge;
+                g_ui_cfg.edge_offset = new_offset;
+            }
+        } else {
+            g_ui_cfg.edge = new_edge;
+            g_ui_cfg.edge_offset = new_offset;
+            cm_app_update_client_layout(-1, new_edge, new_offset);
+        }
         [self setNeedsDisplay:YES];
     }
 }
@@ -284,20 +335,25 @@ static void mac_compute_canvas_geom(CGFloat canvas_w, CGFloat canvas_h, mac_canv
 @property (strong, nonatomic) NSMenuItem *statusMenuItem;
 @property (strong, nonatomic) NSWindow *window;
 @property (strong, nonatomic) NSTextField *statusLabel;
+@property (strong, nonatomic) NSBox *arrBox;
 @property (strong, nonatomic) CMArrangeView *arrangeView;
-@property (strong, nonatomic) NSSlider *scaleSlider;
-@property (strong, nonatomic) NSTextField *scaleLabel;
+@property (strong, nonatomic) NSTextField *arrInfoLabel;
 @property (strong, nonatomic) NSButton *resetLayoutButton;
+@property (strong, nonatomic) NSBox *settingsBox;
 @property (strong, nonatomic) NSButton *masterRadio;
 @property (strong, nonatomic) NSButton *clientRadio;
 @property (strong, nonatomic) NSButton *swapCheckbox;
+@property (strong, nonatomic) NSTextField *hostLabel;
 @property (strong, nonatomic) NSTextField *hostField;
 @property (strong, nonatomic) NSButton *applyButton;
+@property (strong, nonatomic) NSScrollView *logScroll;
 @property (strong, nonatomic) NSTextView *logTextView;
+@property (strong, nonatomic) NSButton *clearButton;
+@property (strong, nonatomic) NSButton *privButton;
+@property (strong, nonatomic) NSButton *quitButton;
 @property (strong, nonatomic) NSTimer *statusTimer;
 @property (assign, nonatomic) long lastLogSize;
-@property (assign, nonatomic) int lastPeerW;
-@property (assign, nonatomic) int lastPeerH;
+@property (assign, nonatomic) unsigned int lastClientsSig;
 @end
 
 @implementation CMAppDelegate
@@ -335,6 +391,73 @@ static void mac_compute_canvas_geom(CGFloat canvas_w, CGFloat canvas_h, mac_canv
     return img;
 }
 
+- (void)updateArrangeInfoLabel {
+    cm_client_info_t raw[CM_MAX_CLIENTS];
+    int cnt = cm_app_get_clients(raw);
+    if (cnt == 0) {
+        self.arrInfoLabel.stringValue = @"Drag screen 2 to set position";
+        return;
+    }
+
+    int target = self.arrangeView.selectedSlot;
+    if (target < 0 || target >= CM_MAX_CLIENTS || !raw[target].connected) {
+        for (int i = 0; i < CM_MAX_CLIENTS; i++) {
+            if (raw[i].connected) {
+                target = i;
+                break;
+            }
+        }
+    }
+
+    if (target >= 0 && target < CM_MAX_CLIENTS && raw[target].connected) {
+        if (raw[target].screen_w > 0 && raw[target].screen_h > 0) {
+            self.arrInfoLabel.stringValue = [NSString stringWithFormat:@"Screen %d: %dx%d (%s)",
+                target + 2, raw[target].screen_w, raw[target].screen_h, raw[target].ip];
+        } else {
+            self.arrInfoLabel.stringValue = [NSString stringWithFormat:@"Screen %d: %s",
+                target + 2, raw[target].ip];
+        }
+    }
+}
+
+- (void)applyRoleLayout {
+    BOOL isMaster = (g_ui_cfg.role == ROLE_MASTER);
+    self.arrBox.hidden = !isMaster;
+    self.hostLabel.hidden = isMaster;
+    self.hostField.hidden = isMaster;
+    self.applyButton.hidden = isMaster;
+
+    CGFloat contentH = isMaster ? 496.0 : 336.0;
+    NSRect oldFrame = self.window.frame;
+    NSRect newFrame = [self.window frameRectForContentRect:NSMakeRect(0, 0, 440.0, contentH)];
+    newFrame.origin.x = oldFrame.origin.x;
+    newFrame.origin.y = oldFrame.origin.y + oldFrame.size.height - newFrame.size.height;
+    [self.window setFrame:newFrame display:YES];
+
+    self.statusLabel.frame = NSMakeRect(16, contentH - 34, 408, 22);
+
+    if (isMaster) {
+        self.arrBox.frame = NSMakeRect(16, 272, 408, 186);
+        self.settingsBox.frame = NSMakeRect(16, 178, 408, 84);
+        self.masterRadio.frame = NSMakeRect(12, 40, 184, 22);
+        self.clientRadio.frame = NSMakeRect(206, 40, 180, 22);
+        self.swapCheckbox.frame = NSMakeRect(12, 12, 180, 22);
+    } else {
+        self.settingsBox.frame = NSMakeRect(16, 178, 408, 114);
+        self.masterRadio.frame = NSMakeRect(12, 68, 184, 22);
+        self.clientRadio.frame = NSMakeRect(206, 68, 180, 22);
+        self.swapCheckbox.frame = NSMakeRect(12, 40, 180, 22);
+        self.hostLabel.frame = NSMakeRect(12, 10, 74, 20);
+        self.hostField.frame = NSMakeRect(90, 8, 214, 22);
+        self.applyButton.frame = NSMakeRect(310, 6, 82, 26);
+    }
+
+    self.logScroll.frame = NSMakeRect(16, 48, 408, 122);
+    self.clearButton.frame = NSMakeRect(16, 12, 96, 26);
+    self.privButton.frame = NSMakeRect(118, 12, 114, 26);
+    self.quitButton.frame = NSMakeRect(344, 12, 80, 26);
+}
+
 - (void)syncControls {
     BOOL isMaster = (g_ui_cfg.role == ROLE_MASTER);
     BOOL isClient = (g_ui_cfg.role == ROLE_CLIENT);
@@ -343,18 +466,26 @@ static void mac_compute_canvas_geom(CGFloat canvas_w, CGFloat canvas_h, mac_canv
     self.clientRadio.state = isClient ? NSControlStateValueOn : NSControlStateValueOff;
     self.swapCheckbox.state = g_ui_cfg.swap_cmd_ctrl ? NSControlStateValueOn : NSControlStateValueOff;
 
-    int scale = cm_layout_clamp_i(g_ui_cfg.client_scale > 0 ? g_ui_cfg.client_scale : 100, 50, 200);
-    g_ui_cfg.client_scale = scale;
-    self.scaleSlider.integerValue = scale;
-    self.scaleSlider.enabled = isMaster;
-    self.scaleLabel.stringValue = [NSString stringWithFormat:@"%d%%", scale];
-    self.resetLayoutButton.enabled = isMaster;
-    [self.arrangeView setNeedsDisplay:YES];
-
     const char *host = g_ui_cfg.peer_host[0] ? g_ui_cfg.peer_host : "auto";
     self.hostField.stringValue = [NSString stringWithUTF8String:host];
-    self.hostField.enabled = isClient;
-    self.applyButton.enabled = isClient;
+
+    [self applyRoleLayout];
+    [self updateArrangeInfoLabel];
+    [self.arrangeView setNeedsDisplay:YES];
+}
+
+- (unsigned int)computeClientsSig {
+    cm_client_info_t raw[CM_MAX_CLIENTS];
+    cm_app_get_clients(raw);
+    unsigned int sig = 2166136261u;
+    for (int i = 0; i < CM_MAX_CLIENTS; i++) {
+        sig = (sig ^ (unsigned int)raw[i].connected) * 16777619u;
+        sig = (sig ^ (unsigned int)raw[i].screen_w) * 16777619u;
+        sig = (sig ^ (unsigned int)raw[i].screen_h) * 16777619u;
+        sig = (sig ^ (unsigned int)raw[i].layout.edge) * 16777619u;
+        sig = (sig ^ (unsigned int)(raw[i].layout.edge_offset + 200)) * 16777619u;
+    }
+    return sig;
 }
 
 - (void)refreshLogBox {
@@ -418,12 +549,13 @@ static void mac_compute_canvas_geom(CGFloat canvas_w, CGFloat canvas_h, mac_canv
     self.statusLabel.stringValue = [NSString stringWithFormat:@"●  %@", s];
     self.statusLabel.textColor = dotColor;
 
-    int pw = 0, ph = 0;
-    cm_app_get_peer_screen(&pw, &ph);
-    if (pw != self.lastPeerW || ph != self.lastPeerH) {
-        self.lastPeerW = pw;
-        self.lastPeerH = ph;
-        [self.arrangeView setNeedsDisplay:YES];
+    if (g_ui_cfg.role == ROLE_MASTER) {
+        unsigned int sig = [self computeClientsSig];
+        if (sig != self.lastClientsSig) {
+            self.lastClientsSig = sig;
+            [self updateArrangeInfoLabel];
+            [self.arrangeView setNeedsDisplay:YES];
+        }
     }
 
     [self refreshLogBox];
@@ -436,28 +568,27 @@ static void mac_compute_canvas_geom(CGFloat canvas_w, CGFloat canvas_h, mac_canv
     [self refreshStatus:nil];
 }
 
-- (void)onScaleChanged:(id)sender {
-    (void)sender;
-    int val = cm_layout_clamp_i((int)self.scaleSlider.integerValue, 50, 200);
-    g_ui_cfg.client_scale = val;
-    self.scaleLabel.stringValue = [NSString stringWithFormat:@"%d%%", val];
-    cm_app_update_layout(g_ui_cfg.edge, g_ui_cfg.edge_offset, g_ui_cfg.client_scale);
-    [self.arrangeView setNeedsDisplay:YES];
-
-    NSEvent *ev = [NSApp currentEvent];
-    if (ev && ev.type == NSEventTypeLeftMouseUp) {
-        cm_config_save(&g_ui_cfg);
-    }
-}
-
 - (void)onResetLayout:(id)sender {
     (void)sender;
+    static const cm_edge_t defEdges[CM_MAX_CLIENTS] = {
+        CM_EDGE_RIGHT, CM_EDGE_LEFT, CM_EDGE_TOP, CM_EDGE_BOTTOM
+    };
+    cm_client_info_t raw[CM_MAX_CLIENTS];
+    int cnt = cm_app_get_clients(raw);
+    if (cnt > 0) {
+        int idx = 0;
+        for (int i = 0; i < CM_MAX_CLIENTS; i++) {
+            if (!raw[i].connected) continue;
+            cm_edge_t e = defEdges[idx % CM_MAX_CLIENTS];
+            idx++;
+            cm_app_update_client_layout(i, e, 0);
+            cm_config_set_client_layout(&g_ui_cfg, raw[i].ip, e, 0);
+        }
+    }
     g_ui_cfg.edge = CM_EDGE_RIGHT;
     g_ui_cfg.edge_offset = 0;
-    g_ui_cfg.client_scale = 100;
-    [self syncControls];
-    cm_app_update_layout(g_ui_cfg.edge, g_ui_cfg.edge_offset, g_ui_cfg.client_scale);
     cm_config_save(&g_ui_cfg);
+    [self.arrangeView setNeedsDisplay:YES];
 }
 
 - (void)onRoleChanged:(id)sender {
@@ -506,7 +637,7 @@ static void mac_compute_canvas_geom(CGFloat canvas_w, CGFloat canvas_h, mac_canv
 }
 
 - (void)buildWindow {
-    NSRect frame = NSMakeRect(0, 0, 440, 528);
+    NSRect frame = NSMakeRect(0, 0, 440, 496);
     NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
     self.window = [[NSWindow alloc] initWithContentRect:frame
                                               styleMask:style
@@ -518,38 +649,28 @@ static void mac_compute_canvas_geom(CGFloat canvas_w, CGFloat canvas_h, mac_canv
 
     NSView *cv = self.window.contentView;
 
-    /* Status label at top */
     self.statusLabel = [NSTextField labelWithString:@"●  Starting..."];
-    self.statusLabel.frame = NSMakeRect(16, 494, 408, 22);
+    self.statusLabel.frame = NSMakeRect(16, 462, 408, 22);
     self.statusLabel.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
     [cv addSubview:self.statusLabel];
 
-    /* Screen Arrangement box */
-    NSBox *arrBox = [[NSBox alloc] initWithFrame:NSMakeRect(16, 298, 408, 190)];
-    arrBox.title = @"Screen Arrangement";
-    [cv addSubview:arrBox];
+    /* Screen Arrangement box (Master only) */
+    self.arrBox = [[NSBox alloc] initWithFrame:NSMakeRect(16, 272, 408, 186)];
+    self.arrBox.title = @"Screen Arrangement";
+    [cv addSubview:self.arrBox];
 
-    NSView *acv = arrBox.contentView;
-    self.arrangeView = [[CMArrangeView alloc] initWithFrame:NSMakeRect(8, 36, 384, 128)];
+    NSView *acv = self.arrBox.contentView;
+    self.arrangeView = [[CMArrangeView alloc] initWithFrame:NSMakeRect(8, 34, 384, 126)];
+    __weak CMAppDelegate *weakSelf = self;
+    self.arrangeView.onSelectionChanged = ^{
+        [weakSelf updateArrangeInfoLabel];
+    };
     [acv addSubview:self.arrangeView];
 
-    NSTextField *scTitle = [NSTextField labelWithString:@"Client Size:"];
-    scTitle.frame = NSMakeRect(8, 8, 72, 20);
-    [acv addSubview:scTitle];
-
-    self.scaleSlider = [NSSlider sliderWithValue:100
-                                        minValue:50
-                                        maxValue:200
-                                          target:self
-                                          action:@selector(onScaleChanged:)];
-    self.scaleSlider.frame = NSMakeRect(82, 8, 186, 20);
-    self.scaleSlider.continuous = YES;
-    [acv addSubview:self.scaleSlider];
-
-    self.scaleLabel = [NSTextField labelWithString:@"100%"];
-    self.scaleLabel.alignment = NSTextAlignmentRight;
-    self.scaleLabel.frame = NSMakeRect(270, 8, 42, 20);
-    [acv addSubview:self.scaleLabel];
+    self.arrInfoLabel = [NSTextField labelWithString:@"Drag screen 2 to set position"];
+    self.arrInfoLabel.frame = NSMakeRect(8, 8, 304, 18);
+    self.arrInfoLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [acv addSubview:self.arrInfoLabel];
 
     self.resetLayoutButton = [NSButton buttonWithTitle:@"Reset"
                                                 target:self
@@ -558,32 +679,28 @@ static void mac_compute_canvas_geom(CGFloat canvas_w, CGFloat canvas_h, mac_canv
     [acv addSubview:self.resetLayoutButton];
 
     /* Settings box */
-    NSBox *box = [[NSBox alloc] initWithFrame:NSMakeRect(16, 178, 408, 114)];
-    box.title = @"Settings";
-    [cv addSubview:box];
+    self.settingsBox = [[NSBox alloc] initWithFrame:NSMakeRect(16, 178, 408, 114)];
+    self.settingsBox.title = @"Settings";
+    [cv addSubview:self.settingsBox];
 
-    NSView *bcv = box.contentView;
+    NSView *bcv = self.settingsBox.contentView;
     self.masterRadio = [NSButton radioButtonWithTitle:@"Master (Share this Mac)"
                                                target:self
                                                action:@selector(onRoleChanged:)];
-    self.masterRadio.frame = NSMakeRect(12, 68, 184, 22);
     [bcv addSubview:self.masterRadio];
 
     self.clientRadio = [NSButton radioButtonWithTitle:@"Client (Auto-connect)"
                                                target:self
                                                action:@selector(onRoleChanged:)];
-    self.clientRadio.frame = NSMakeRect(206, 68, 180, 22);
     [bcv addSubview:self.clientRadio];
 
     self.swapCheckbox = [NSButton checkboxWithTitle:@"Swap Ctrl <-> Cmd"
                                              target:self
                                              action:@selector(onSwapChanged:)];
-    self.swapCheckbox.frame = NSMakeRect(12, 40, 180, 22);
     [bcv addSubview:self.swapCheckbox];
 
-    NSTextField *hostLbl = [NSTextField labelWithString:@"Master IP:"];
-    hostLbl.frame = NSMakeRect(12, 10, 74, 20);
-    [bcv addSubview:hostLbl];
+    self.hostLabel = [NSTextField labelWithString:@"Master IP:"];
+    [bcv addSubview:self.hostLabel];
 
     self.hostField = [[NSTextField alloc] initWithFrame:NSMakeRect(90, 8, 214, 22)];
     self.hostField.placeholderString = @"auto";
@@ -594,44 +711,39 @@ static void mac_compute_canvas_geom(CGFloat canvas_w, CGFloat canvas_h, mac_canv
     self.applyButton = [NSButton buttonWithTitle:@"Connect"
                                           target:self
                                           action:@selector(onApplyHost:)];
-    self.applyButton.frame = NSMakeRect(310, 6, 82, 26);
     [bcv addSubview:self.applyButton];
 
     /* Logs & footer */
-    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(16, 48, 408, 122)];
-    scroll.hasVerticalScroller = YES;
-    scroll.borderType = NSBezelBorder;
+    self.logScroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(16, 48, 408, 122)];
+    self.logScroll.hasVerticalScroller = YES;
+    self.logScroll.borderType = NSBezelBorder;
 
     self.logTextView = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 392, 122)];
     self.logTextView.editable = NO;
     self.logTextView.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
-    scroll.documentView = self.logTextView;
-    [cv addSubview:scroll];
+    self.logScroll.documentView = self.logTextView;
+    [cv addSubview:self.logScroll];
 
-    NSButton *clearBtn = [NSButton buttonWithTitle:@"Clear Logs"
-                                            target:self
-                                            action:@selector(clearLogs:)];
-    clearBtn.frame = NSMakeRect(16, 12, 96, 26);
-    [cv addSubview:clearBtn];
+    self.clearButton = [NSButton buttonWithTitle:@"Clear Logs"
+                                          target:self
+                                          action:@selector(clearLogs:)];
+    [cv addSubview:self.clearButton];
 
-    NSButton *privBtn = [NSButton buttonWithTitle:@"Permissions..."
-                                           target:self
-                                           action:@selector(openPrivacy:)];
-    privBtn.frame = NSMakeRect(118, 12, 114, 26);
-    [cv addSubview:privBtn];
+    self.privButton = [NSButton buttonWithTitle:@"Permissions..."
+                                         target:self
+                                         action:@selector(openPrivacy:)];
+    [cv addSubview:self.privButton];
 
-    NSButton *quitBtn = [NSButton buttonWithTitle:@"Quit"
-                                           target:self
-                                           action:@selector(quitApp:)];
-    quitBtn.frame = NSMakeRect(344, 12, 80, 26);
-    [cv addSubview:quitBtn];
+    self.quitButton = [NSButton buttonWithTitle:@"Quit"
+                                         target:self
+                                         action:@selector(quitApp:)];
+    [cv addSubview:self.quitButton];
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     (void)notification;
     self.lastLogSize = -1;
-    self.lastPeerW = 0;
-    self.lastPeerH = 0;
+    self.lastClientsSig = 0;
 
     self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
     self.statusItem.button.image = [self createMenuBarIcon];

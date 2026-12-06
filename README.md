@@ -13,8 +13,8 @@
 
 ## Features
 
-- **Symmetric Master / Client:** Use either your **Mac** or **Windows PC** as the Master (the machine with the physical keyboard & mouse).
-- **Visual Screen Adjuster:** Drag-and-drop display arrangement canvas (like Windows/macOS Display Settings) to snap the second screen to any edge, align height/position, and adjust relative scale with live updates.
+- **Symmetric Multi-Client Master / Client:** Use either your **Mac** or **Windows PC** as the Master to control **up to 4 Client computers** at once.
+- **Visual Screen Adjuster:** Drag-and-drop display arrangement canvas (like Windows/macOS Display Settings) that auto-scales each connected client by its real resolution and lets you snap screens to any edge and align height/position live.
 - **Native Lightweight UI:** Clean status & settings window with System Tray (Windows) and Menu Bar (macOS) integration, plus live logs.
 - **LAN Auto-Discovery:** Client automatically finds the Master on your local network via UDP broadcast—or enter a **Master IP** manually if your router/VPN blocks broadcasts.
 - **Clipboard Sync:** Plain UTF-8 text syncs automatically whenever your cursor crosses between screens.
@@ -35,7 +35,7 @@ Download the latest release from [**Releases**](https://github.com/ldiadam/cross
   - *Permissions:* Enable **CrossMouse.app** under **System Settings → Privacy & Security → Accessibility** and **Input Monitoring** (when acting as Master).
 
 ### Quick Setup
-1. On the computer with your physical keyboard & mouse, select **Master** and drag Screen **2** in the **Screen Arrangement** canvas to match your physical monitor layout (edge, height/offset, and relative size).
+1. On the computer with your physical keyboard & mouse, select **Master** and drag each connected Client screen (`2`, `3`, `4`, `5`) in the **Screen Arrangement** canvas to match your physical desk layout.
 2. On the second computer, select **Client** (leave **Master IP** as `auto`, or enter the Master's LAN IP shown in its status bar) and check **Swap Ctrl ↔ Cmd** if desired.
 3. Move your cursor past the chosen screen edge to control the other machine!
 

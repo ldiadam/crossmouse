@@ -17,8 +17,10 @@ static struct {
     cm_config_t cfg;
     atomic_bool running;
     atomic_bool stop_requested;
+    atomic_bool master_listening;
     cm_socket_t listen_sock;
     cm_socket_t active_sock;
+    char lan_ip[64];
     char status[256];
 #ifdef _WIN32
     CRITICAL_SECTION status_lock;
@@ -44,18 +46,16 @@ static void ensure_lock(void) {
     }
 }
 
-static void set_status(const char *fmt, const char *arg) {
+static void lock_status(void) {
     ensure_lock();
 #ifdef _WIN32
     EnterCriticalSection(&g_app.status_lock);
 #else
     pthread_mutex_lock(&g_app.status_lock);
 #endif
-    if (arg) {
-        snprintf(g_app.status, sizeof(g_app.status), fmt, arg);
-    } else {
-        snprintf(g_app.status, sizeof(g_app.status), "%s", fmt);
-    }
+}
+
+static void unlock_status(void) {
 #ifdef _WIN32
     LeaveCriticalSection(&g_app.status_lock);
 #else
@@ -63,20 +63,49 @@ static void set_status(const char *fmt, const char *arg) {
 #endif
 }
 
+static void set_status(const char *fmt, const char *arg) {
+    lock_status();
+    if (arg) {
+        snprintf(g_app.status, sizeof(g_app.status), fmt, arg);
+    } else {
+        snprintf(g_app.status, sizeof(g_app.status), "%s", fmt);
+    }
+    unlock_status();
+}
+
 void cm_app_get_status(char *buf, size_t len) {
     if (!buf || len == 0) return;
-    ensure_lock();
-#ifdef _WIN32
-    EnterCriticalSection(&g_app.status_lock);
-#else
-    pthread_mutex_lock(&g_app.status_lock);
-#endif
+
+    if (atomic_load(&g_app.running) && atomic_load(&g_app.master_listening)) {
+        cm_client_info_t clients[CM_MAX_CLIENTS];
+        int count = cm_platform_master_get_clients(clients);
+        if (count == 1) {
+            for (int i = 0; i < CM_MAX_CLIENTS; i++) {
+                if (clients[i].connected) {
+                    snprintf(buf, len, "Master: Connected (%s)", clients[i].ip);
+                    return;
+                }
+            }
+        } else if (count > 1) {
+            if (g_app.lan_ip[0]) {
+                snprintf(buf, len, "Master: Connected (%d clients | %s)", count, g_app.lan_ip);
+            } else {
+                snprintf(buf, len, "Master: Connected (%d clients)", count);
+            }
+            return;
+        } else {
+            if (g_app.lan_ip[0]) {
+                snprintf(buf, len, "Master: Waiting (%s)", g_app.lan_ip);
+            } else {
+                snprintf(buf, len, "Master: Waiting for clients");
+            }
+            return;
+        }
+    }
+
+    lock_status();
     snprintf(buf, len, "%s", g_app.status[0] ? g_app.status : "Stopped");
-#ifdef _WIN32
-    LeaveCriticalSection(&g_app.status_lock);
-#else
-    pthread_mutex_unlock(&g_app.status_lock);
-#endif
+    unlock_status();
 }
 
 bool cm_app_is_running(void) {
@@ -141,6 +170,37 @@ static const char *edge_to_str(cm_edge_t edge) {
     }
 }
 
+void cm_config_set_client_layout(cm_config_t *cfg, const char *ip, cm_edge_t edge, int edge_offset) {
+    if (!cfg || !ip || !ip[0]) return;
+    edge_offset = cm_layout_clamp_i(edge_offset, -100, 100);
+    for (int i = 0; i < cfg->saved_client_count; i++) {
+        if (strcmp(cfg->saved_clients[i].ip, ip) == 0) {
+            cfg->saved_clients[i].edge = edge;
+            cfg->saved_clients[i].edge_offset = edge_offset;
+            return;
+        }
+    }
+    if (cfg->saved_client_count < CM_MAX_SAVED_CLIENTS) {
+        cm_saved_client_t *sc = &cfg->saved_clients[cfg->saved_client_count++];
+        snprintf(sc->ip, sizeof(sc->ip), "%s", ip);
+        sc->edge = edge;
+        sc->edge_offset = edge_offset;
+    }
+}
+
+bool cm_config_find_client_layout(const cm_config_t *cfg, const char *ip,
+                                  cm_edge_t *out_edge, int *out_offset) {
+    if (!cfg || !ip || !ip[0]) return false;
+    for (int i = 0; i < cfg->saved_client_count; i++) {
+        if (strcmp(cfg->saved_clients[i].ip, ip) == 0) {
+            if (out_edge) *out_edge = cfg->saved_clients[i].edge;
+            if (out_offset) *out_offset = cfg->saved_clients[i].edge_offset;
+            return true;
+        }
+    }
+    return false;
+}
+
 void cm_config_load(cm_config_t *cfg) {
     cm_config_defaults(cfg);
     char path[512];
@@ -179,6 +239,18 @@ void cm_config_load(cm_config_t *cfg) {
             snprintf(cfg->peer_host, sizeof(cfg->peer_host), "%s", v);
         } else if (strcmp(k, "secret") == 0 && v[0]) {
             snprintf(cfg->secret, sizeof(cfg->secret), "%s", v);
+        } else if (strcmp(k, "client_layout") == 0) {
+            char tmp[160];
+            snprintf(tmp, sizeof(tmp), "%s", v);
+            char *c1 = strchr(tmp, ',');
+            if (c1) {
+                *c1 = '\0';
+                char *c2 = strchr(c1 + 1, ',');
+                if (c2) {
+                    *c2 = '\0';
+                    cm_config_set_client_layout(cfg, tmp, edge_from_str(c1 + 1), atoi(c2 + 1));
+                }
+            }
         }
     }
     fclose(fp);
@@ -198,89 +270,180 @@ void cm_config_save(const cm_config_t *cfg) {
     fprintf(fp, "swap_cmd_ctrl=%d\n", cfg->swap_cmd_ctrl ? 1 : 0);
     fprintf(fp, "peer_host=%s\n", cfg->peer_host[0] ? cfg->peer_host : "auto");
     fprintf(fp, "secret=%s\n", cfg->secret[0] ? cfg->secret : "crossmouse");
+    for (int i = 0; i < cfg->saved_client_count; i++) {
+        fprintf(fp, "client_layout=%s,%s,%d\n",
+                cfg->saved_clients[i].ip,
+                edge_to_str(cfg->saved_clients[i].edge),
+                cm_layout_clamp_i(cfg->saved_clients[i].edge_offset, -100, 100));
+    }
     fclose(fp);
+}
+
+static cm_layout_t pick_layout_for_client(const cm_config_t *cfg, const char *peer_ip) {
+    cm_layout_t layout = {
+        .edge = cfg->edge,
+        .edge_offset = cfg->edge_offset,
+        .client_scale = cfg->client_scale > 0 ? cfg->client_scale : 100
+    };
+
+    cm_edge_t saved_edge;
+    int saved_off = 0;
+    if (cm_config_find_client_layout(cfg, peer_ip, &saved_edge, &saved_off)) {
+        layout.edge = saved_edge;
+        layout.edge_offset = saved_off;
+        cm_layout_normalize(&layout);
+        return layout;
+    }
+
+    cm_client_info_t active[CM_MAX_CLIENTS];
+    int count = cm_platform_master_get_clients(active);
+    if (count > 0) {
+        static const cm_edge_t pref[4] = {
+            CM_EDGE_RIGHT, CM_EDGE_LEFT, CM_EDGE_TOP, CM_EDGE_BOTTOM
+        };
+        for (int p = 0; p < 4; p++) {
+            bool used = false;
+            for (int i = 0; i < CM_MAX_CLIENTS; i++) {
+                if (active[i].connected && active[i].layout.edge == pref[p]) {
+                    used = true;
+                    break;
+                }
+            }
+            if (!used) {
+                layout.edge = pref[p];
+                layout.edge_offset = 0;
+                break;
+            }
+        }
+    }
+
+    cm_layout_normalize(&layout);
+    return layout;
+}
+
+typedef struct {
+    cm_socket_t listen_sock;
+    const cm_config_t *cfg;
+} master_accept_ctx_t;
+
+#ifdef _WIN32
+static DWORD WINAPI master_accept_thread(LPVOID arg) {
+#else
+static void *master_accept_thread(void *arg) {
+#endif
+    master_accept_ctx_t *ctx = (master_accept_ctx_t *)arg;
+    while (!atomic_load(&g_app.stop_requested)) {
+        char peer_ip[64];
+        cm_socket_t client = cm_tcp_accept(ctx->listen_sock, peer_ip, sizeof(peer_ip));
+        if (client == CM_INVALID_SOCKET) {
+            if (!atomic_load(&g_app.stop_requested)) {
+                fprintf(stderr, "[master] Accept stopped\n");
+            }
+            break;
+        }
+
+        if (!cm_handshake_server(client, ctx->cfg->secret)) {
+            fprintf(stderr, "[master] Handshake rejected from %s\n", peer_ip);
+            cm_tcp_close(client);
+            continue;
+        }
+
+        cm_layout_t layout = pick_layout_for_client(ctx->cfg, peer_ip);
+        int slot = cm_platform_master_add_client(client, peer_ip, &layout);
+        if (slot < 0) {
+            fprintf(stderr, "[master] Max clients (%d) reached; rejecting %s\n",
+                    CM_MAX_CLIENTS, peer_ip);
+            cm_tcp_close(client);
+            continue;
+        }
+
+        printf("[master] Client #%d connected (%s) on %s edge\n",
+               slot + 2, peer_ip, edge_to_str(layout.edge));
+        fflush(stdout);
+    }
+    return 0;
 }
 
 static int run_master(const cm_config_t *cfg) {
     cm_socket_t listen_sock = cm_tcp_listen(cfg->port);
     if (listen_sock == CM_INVALID_SOCKET) {
-        set_status("Master: Port %u in use", NULL);
+        set_status("Master: Port in use", NULL);
         fprintf(stderr, "[master] Failed to listen on port %u\n", cfg->port);
         return 1;
     }
     g_app.listen_sock = listen_sock;
     cm_discover_responder_start(cfg->port);
 
-    char lan_ip[64];
-    bool has_lan_ip = cm_net_get_local_ip(lan_ip, sizeof(lan_ip));
+    g_app.lan_ip[0] = '\0';
+    bool has_lan_ip = cm_net_get_local_ip(g_app.lan_ip, sizeof(g_app.lan_ip));
 
-    do {
-        if (atomic_load(&g_app.stop_requested)) break;
-
-        if (has_lan_ip) {
-            set_status("Master: Waiting (%s)", lan_ip);
-            printf("[master] Listening on 0.0.0.0:%u | LAN IP: %s (waiting for client)...\n",
-                   cfg->port, lan_ip);
-            if (!cfg->test_ping) {
-                printf("[master] Connect client: crossmouse --client %s", lan_ip);
-                if (cfg->port != CM_DEFAULT_PORT) {
-                    printf(" --port %u", cfg->port);
-                }
-                printf("\n");
+    if (has_lan_ip) {
+        set_status("Master: Waiting (%s)", g_app.lan_ip);
+        printf("[master] Listening on 0.0.0.0:%u | LAN IP: %s (up to %d clients)\n",
+               cfg->port, g_app.lan_ip, CM_MAX_CLIENTS);
+        if (!cfg->test_ping) {
+            printf("[master] Connect client: crossmouse --client %s", g_app.lan_ip);
+            if (cfg->port != CM_DEFAULT_PORT) {
+                printf(" --port %u", cfg->port);
             }
-        } else {
-            set_status("Master: Waiting for client", NULL);
-            printf("[master] Listening on 0.0.0.0:%u (waiting for client)...\n", cfg->port);
+            printf("\n");
         }
-        fflush(stdout);
+    } else {
+        set_status("Master: Waiting for clients", NULL);
+        printf("[master] Listening on 0.0.0.0:%u (up to %d clients)\n",
+               cfg->port, CM_MAX_CLIENTS);
+    }
+    fflush(stdout);
 
+    if (cfg->test_ping) {
         char peer_ip[64];
         cm_socket_t client = cm_tcp_accept(listen_sock, peer_ip, sizeof(peer_ip));
-        if (client == CM_INVALID_SOCKET) {
-            if (!atomic_load(&g_app.stop_requested)) {
-                fprintf(stderr, "[master] Accept failed\n");
+        if (client != CM_INVALID_SOCKET) {
+            if (cm_handshake_server(client, cfg->secret)) {
+                cm_event_t hb = { .type = CM_EVT_HEARTBEAT, .x = 42, .y = 99 };
+                if (cm_send_event(client, &hb)) {
+                    printf("[master] Sent test heartbeat\n");
+                }
+                cm_event_t reply;
+                if (cm_recv_event(client, &reply) && reply.type == CM_EVT_HEARTBEAT) {
+                    printf("[master] Received heartbeat ack (x=%d, y=%d)\n", reply.x, reply.y);
+                }
             }
-            break;
-        }
-        g_app.active_sock = client;
-
-        if (!cm_handshake_server(client, cfg->secret)) {
-            fprintf(stderr, "[master] Handshake rejected from %s\n", peer_ip);
-            g_app.active_sock = CM_INVALID_SOCKET;
             cm_tcp_close(client);
-            continue;
         }
+        g_app.listen_sock = CM_INVALID_SOCKET;
+        cm_tcp_close(listen_sock);
+        return 0;
+    }
 
-        set_status("Master: Connected (%s)", peer_ip);
-        printf("[master] Client connected and authenticated: %s\n", peer_ip);
-        fflush(stdout);
+    atomic_store(&g_app.master_listening, true);
 
-        if (cfg->test_ping) {
-            cm_event_t hb = { .type = CM_EVT_HEARTBEAT, .x = 42, .y = 99 };
-            if (cm_send_event(client, &hb)) {
-                printf("[master] Sent test heartbeat\n");
-            }
-            cm_event_t reply;
-            if (cm_recv_event(client, &reply) && reply.type == CM_EVT_HEARTBEAT) {
-                printf("[master] Received heartbeat ack (x=%d, y=%d)\n", reply.x, reply.y);
-            }
-        } else {
-            cm_layout_t layout = {
-                .edge = cfg->edge,
-                .edge_offset = cfg->edge_offset,
-                .client_scale = cfg->client_scale
-            };
-            cm_layout_normalize(&layout);
-            cm_platform_run_master(client, &layout, cfg->swap_cmd_ctrl);
-            printf("[master] Client disconnected\n");
-        }
+    master_accept_ctx_t actx = { .listen_sock = listen_sock, .cfg = cfg };
+#ifdef _WIN32
+    HANDLE acc_thread = CreateThread(NULL, 0, master_accept_thread, &actx, 0, NULL);
+#else
+    pthread_t acc_thread;
+    bool has_acc_thread = (pthread_create(&acc_thread, NULL, master_accept_thread, &actx) == 0);
+#endif
 
-        g_app.active_sock = CM_INVALID_SOCKET;
-        cm_tcp_close(client);
-    } while (!cfg->test_ping && !atomic_load(&g_app.stop_requested));
+    cm_platform_master_start(cfg->swap_cmd_ctrl);
 
-    g_app.listen_sock = CM_INVALID_SOCKET;
-    cm_tcp_close(listen_sock);
+    atomic_store(&g_app.master_listening, false);
+    if (g_app.listen_sock != CM_INVALID_SOCKET) {
+        cm_tcp_close(g_app.listen_sock);
+        g_app.listen_sock = CM_INVALID_SOCKET;
+    }
+
+#ifdef _WIN32
+    if (acc_thread) {
+        WaitForSingleObject(acc_thread, 1500);
+        CloseHandle(acc_thread);
+    }
+#else
+    if (has_acc_thread) {
+        pthread_join(acc_thread, NULL);
+    }
+#endif
     return 0;
 }
 
@@ -398,6 +561,7 @@ bool cm_app_start(const cm_config_t *cfg) {
         g_app.cfg.role = ROLE_MASTER;
     }
     atomic_store(&g_app.stop_requested, false);
+    atomic_store(&g_app.master_listening, false);
     atomic_store(&g_app.running, true);
     set_status("Starting...", NULL);
 
@@ -420,6 +584,7 @@ void cm_app_stop(void) {
     if (!atomic_load(&g_app.running)) return;
 
     atomic_store(&g_app.stop_requested, true);
+    atomic_store(&g_app.master_listening, false);
     cm_platform_stop_master();
 
     if (g_app.active_sock != CM_INVALID_SOCKET) {
@@ -444,19 +609,22 @@ void cm_app_stop(void) {
     set_status("Stopped", NULL);
 }
 
-void cm_app_update_layout(cm_edge_t edge, int edge_offset, int client_scale) {
+void cm_app_update_client_layout(int slot, cm_edge_t edge, int edge_offset) {
     cm_layout_t layout = {
         .edge = edge,
         .edge_offset = edge_offset,
-        .client_scale = client_scale
+        .client_scale = 100
     };
     cm_layout_normalize(&layout);
-    g_app.cfg.edge = layout.edge;
-    g_app.cfg.edge_offset = layout.edge_offset;
-    g_app.cfg.client_scale = layout.client_scale;
-    cm_platform_update_master_layout(&layout);
+
+    if (slot >= 0 && slot < CM_MAX_CLIENTS) {
+        cm_platform_master_update_client_layout(slot, &layout);
+    } else {
+        g_app.cfg.edge = layout.edge;
+        g_app.cfg.edge_offset = layout.edge_offset;
+    }
 }
 
-bool cm_app_get_peer_screen(int *width, int *height) {
-    return cm_platform_get_peer_screen_size(width, height);
+int cm_app_get_clients(cm_client_info_t out[CM_MAX_CLIENTS]) {
+    return cm_platform_master_get_clients(out);
 }
