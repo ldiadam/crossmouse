@@ -631,9 +631,8 @@ static void mac_build_canvas_scene(CGFloat canvas_w, CGFloat canvas_h, mac_canva
 }
 
 - (BOOL)windowShouldClose:(NSWindow *)sender {
-    (void)sender;
-    [self quitApp:nil];
-    return YES;
+    [sender orderOut:nil];
+    return NO;
 }
 
 - (void)buildWindow {

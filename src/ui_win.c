@@ -953,6 +953,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             }
             return 0;
         }
+        case WM_CLOSE:
+            ShowWindow(hwnd, SW_HIDE);
+            return 0;
         case WM_DESTROY:
             KillTimer(hwnd, TRAY_TIMER_ID);
             Shell_NotifyIconW(NIM_DELETE, &g_nid);
