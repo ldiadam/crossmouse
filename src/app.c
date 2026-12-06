@@ -9,9 +9,20 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include "service_win.h"
 #else
 #include <pthread.h>
 #endif
+
+static bool g_service_mode = false;
+
+void cm_config_set_service_mode(bool enabled) {
+    g_service_mode = enabled;
+}
+
+bool cm_config_is_service_mode(void) {
+    return g_service_mode;
+}
 
 static struct {
     cm_config_t cfg;
@@ -115,6 +126,13 @@ bool cm_app_is_running(void) {
 bool cm_app_get_log_path(char *buf, size_t len) {
     if (!buf || len == 0) return false;
 #ifdef _WIN32
+    if (g_service_mode) {
+        char dir[480];
+        if (cm_service_get_data_dir(dir, sizeof(dir))) {
+            snprintf(buf, len, "%s\\crossmouse.log", dir);
+            return true;
+        }
+    }
     const char *tmp = getenv("TEMP");
     if (!tmp || !tmp[0]) tmp = getenv("TMP");
     if (!tmp || !tmp[0]) tmp = ".";
@@ -141,6 +159,14 @@ void cm_config_defaults(cm_config_t *cfg) {
 
 static bool get_config_path(char *out, size_t len) {
 #ifdef _WIN32
+    if (g_service_mode) {
+        char dir[480];
+        if (cm_service_get_data_dir(dir, sizeof(dir))) {
+            cm_service_ensure_data_dir();
+            snprintf(out, len, "%s\\crossmouse.conf", dir);
+            return true;
+        }
+    }
     const char *appdata = getenv("APPDATA");
     if (!appdata || !appdata[0]) appdata = getenv("USERPROFILE");
     if (!appdata || !appdata[0]) return false;

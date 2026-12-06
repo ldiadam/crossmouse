@@ -5,9 +5,9 @@ SRCS := src/main.c src/app.c src/net.c
 
 ifeq ($(OS),Windows_NT)
     TARGET := crossmouse.exe
-    SRCS += src/platform_win.c src/ui_win.c
+    SRCS += src/platform_win.c src/ui_win.c src/service_win.c
     RES_OBJ := assets/crossmouse_res.o
-    LDFLAGS := -mwindows -lws2_32 -luser32 -lshell32 -lgdi32
+    LDFLAGS := -mwindows -lws2_32 -luser32 -lshell32 -lgdi32 -ladvapi32 -lwtsapi32
 else
     UNAME_S := $(shell uname -s)
     TARGET := crossmouse

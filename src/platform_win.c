@@ -118,6 +118,34 @@ static int32_t px_to_norm(int32_t px, int size) {
     return clamp_i32((int32_t)(((int64_t)clamp_i32(px, 0, size - 1) * 65535) / (size - 1)), 0, 65535);
 }
 
+/* Switch current thread to the active input desktop (enables UAC Secure Desktop & Lock Screen
+ * when running as SYSTEM in Service mode; harmless no-op in Portable mode). */
+static bool win_sync_input_desktop(void) {
+    HDESK input_desk = OpenInputDesktop(0, FALSE, GENERIC_ALL);
+    if (!input_desk) {
+        input_desk = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS | DESKTOP_WRITEOBJECTS);
+    }
+    if (!input_desk) return false;
+
+    HDESK cur_desk = GetThreadDesktop(GetCurrentThreadId());
+    wchar_t in_name[128] = { 0 };
+    wchar_t cur_name[128] = { 0 };
+    DWORD needed = 0;
+
+    bool in_ok = GetUserObjectInformationW(input_desk, UOI_NAME, in_name, sizeof(in_name), &needed) != 0;
+    bool cur_ok = cur_desk &&
+        GetUserObjectInformationW(cur_desk, UOI_NAME, cur_name, sizeof(cur_name), &needed) != 0;
+
+    bool switched = false;
+    if (in_ok && (!cur_ok || _wcsicmp(in_name, cur_name) != 0)) {
+        if (SetThreadDesktop(input_desk)) {
+            switched = true;
+        }
+    }
+    CloseDesktop(input_desk);
+    return switched;
+}
+
 /* ---------------- Client State ---------------- */
 
 static struct {
@@ -256,6 +284,13 @@ static void win_move_abs(int32_t x, int32_t y) {
 }
 
 void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
+    static ULONGLONG last_desk_check = 0;
+    ULONGLONG now = GetTickCount64();
+    if (evt->type == CM_EVT_FOCUS || now - last_desk_check >= 100) {
+        last_desk_check = now;
+        win_sync_input_desktop();
+    }
+
     if (g_client.screen_w <= 0 || g_client.screen_h <= 0) {
         cm_platform_get_screen_size(&g_client.screen_w, &g_client.screen_h);
     }
@@ -801,8 +836,19 @@ void cm_platform_master_start(bool swap_cmd_ctrl) {
     printf("[master] Active (move cursor to screen edge; panic hotkey: Ctrl+Alt+Shift+Esc)\n");
     fflush(stdout);
 
+    UINT_PTR desk_timer = SetTimer(NULL, 0, 250, NULL);
+
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+        if (msg.message == WM_TIMER && msg.wParam == desk_timer) {
+            if (win_sync_input_desktop()) {
+                if (g_master.mouse_hook) UnhookWindowsHookEx(g_master.mouse_hook);
+                if (g_master.kbd_hook) UnhookWindowsHookEx(g_master.kbd_hook);
+                g_master.mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, low_level_mouse_proc, NULL, 0);
+                g_master.kbd_hook = SetWindowsHookExW(WH_KEYBOARD_LL, low_level_kbd_proc, NULL, 0);
+            }
+            continue;
+        }
         if (msg.message == WM_APP_RETURN_FOCUS) {
             int32_t norm = (int32_t)msg.wParam;
             int slot = (int)msg.lParam;
@@ -846,8 +892,9 @@ void cm_platform_master_start(bool swap_cmd_ctrl) {
         DispatchMessageW(&msg);
     }
 
-    UnhookWindowsHookEx(g_master.mouse_hook);
-    UnhookWindowsHookEx(g_master.kbd_hook);
+    if (desk_timer) KillTimer(NULL, desk_timer);
+    if (g_master.mouse_hook) UnhookWindowsHookEx(g_master.mouse_hook);
+    if (g_master.kbd_hook) UnhookWindowsHookEx(g_master.kbd_hook);
     g_master.mouse_hook = NULL;
     g_master.kbd_hook = NULL;
     g_master.main_thread_id = 0;

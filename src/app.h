@@ -37,6 +37,8 @@ typedef struct {
     cm_saved_client_t saved_clients[CM_MAX_SAVED_CLIENTS];
 } cm_config_t;
 
+void cm_config_set_service_mode(bool enabled);
+bool cm_config_is_service_mode(void);
 void cm_config_defaults(cm_config_t *cfg);
 void cm_config_load(cm_config_t *cfg);
 void cm_config_save(const cm_config_t *cfg);

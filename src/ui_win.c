@@ -2,6 +2,7 @@
 
 #include "ui.h"
 #include "platform.h"
+#include "service_win.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -62,6 +63,7 @@ static long g_last_log_size = -1;
 
 /* Multi-client Screen Adjuster state */
 static bool g_dragging = false;
+static bool g_ui_service_mode = false;
 static int g_selected_slot = -1;  /* -1 = offline placeholder, 0..CM_MAX_CLIENTS-1 = connected slot */
 static int g_hover_slot = -2;     /* -2 = none */
 static double g_drag_grab_dx = 0.0;
@@ -88,6 +90,31 @@ typedef struct {
     canvas_client_t items[CM_MAX_CLIENTS];
 } canvas_scene_t;
 
+static int ui_get_clients(cm_client_info_t out[CM_MAX_CLIENTS]) {
+    if (g_ui_service_mode) {
+        return cm_service_ipc_get_clients(out);
+    }
+    return cm_app_get_clients(out);
+}
+
+static void ui_update_client_layout(int slot, cm_edge_t edge, int edge_offset) {
+    if (g_ui_service_mode) {
+        cm_service_ipc_update_layout(slot, edge, edge_offset);
+    } else {
+        cm_app_update_client_layout(slot, edge, edge_offset);
+    }
+}
+
+static void ui_get_status(char *buf, size_t len) {
+    if (g_ui_service_mode) {
+        if (!cm_service_ipc_get_status(buf, len)) {
+            snprintf(buf, len, "Service: Connecting...");
+        }
+        return;
+    }
+    cm_app_get_status(buf, len);
+}
+
 static void build_canvas_scene(int canvas_w, int canvas_h, canvas_scene_t *s) {
     memset(s, 0, sizeof(*s));
     s->mw = 1920;
@@ -97,7 +124,7 @@ static void build_canvas_scene(int canvas_w, int canvas_h, canvas_scene_t *s) {
     if (s->mh <= 0) s->mh = 1080;
 
     cm_client_info_t raw[CM_MAX_CLIENTS];
-    int connected_cnt = cm_app_get_clients(raw);
+    int connected_cnt = ui_get_clients(raw);
 
     if (connected_cnt > 0) {
         for (int i = 0; i < CM_MAX_CLIENTS; i++) {
@@ -169,7 +196,7 @@ static void build_canvas_scene(int canvas_w, int canvas_h, canvas_scene_t *s) {
 static void update_arrange_info_label(void) {
     if (!g_lbl_arr_info) return;
     cm_client_info_t raw[CM_MAX_CLIENTS];
-    int cnt = cm_app_get_clients(raw);
+    int cnt = ui_get_clients(raw);
 
     if (cnt == 0) {
         SetWindowTextW(g_lbl_arr_info, L"Drag screen 2 to set position");
@@ -408,7 +435,7 @@ static LRESULT CALLBACK arrange_canvas_proc(HWND hwnd, UINT msg, WPARAM wParam, 
                                              drag_cx, drag_cy, &new_edge, &new_offset);
                     if (new_edge != target->layout.edge || new_offset != target->layout.edge_offset) {
                         if (target->slot >= 0) {
-                            cm_app_update_client_layout(target->slot, new_edge, new_offset);
+                            ui_update_client_layout(target->slot, new_edge, new_offset);
                             cm_config_set_client_layout(&g_ui_cfg, target->ip, new_edge, new_offset);
                             if (s.count == 1) {
                                 g_ui_cfg.edge = new_edge;
@@ -417,7 +444,7 @@ static LRESULT CALLBACK arrange_canvas_proc(HWND hwnd, UINT msg, WPARAM wParam, 
                         } else {
                             g_ui_cfg.edge = new_edge;
                             g_ui_cfg.edge_offset = new_offset;
-                            cm_app_update_client_layout(-1, new_edge, new_offset);
+                            ui_update_client_layout(-1, new_edge, new_offset);
                         }
                         InvalidateRect(hwnd, NULL, FALSE);
                     }
@@ -517,7 +544,7 @@ static void clear_logs(void) {
 
 static unsigned int compute_clients_signature(void) {
     cm_client_info_t raw[CM_MAX_CLIENTS];
-    cm_app_get_clients(raw);
+    ui_get_clients(raw);
     unsigned int sig = 2166136261u;
     for (int i = 0; i < CM_MAX_CLIENTS; i++) {
         sig = (sig ^ (unsigned int)raw[i].connected) * 16777619u;
@@ -531,7 +558,7 @@ static unsigned int compute_clients_signature(void) {
 
 static void update_status_ui(void) {
     char status[256];
-    cm_app_get_status(status, sizeof(status));
+    ui_get_status(status, sizeof(status));
 
     if (strstr(status, "Connected")) {
         g_status_color = RGB(22, 163, 74);
@@ -633,7 +660,11 @@ static void sync_controls_from_cfg(void) {
 
 static void restart_service(void) {
     cm_config_save(&g_ui_cfg);
-    cm_app_start(&g_ui_cfg);
+    if (g_ui_service_mode) {
+        cm_service_ipc_reload();
+    } else {
+        cm_app_start(&g_ui_cfg);
+    }
     update_status_ui();
 }
 
@@ -809,14 +840,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
                     CM_EDGE_RIGHT, CM_EDGE_LEFT, CM_EDGE_TOP, CM_EDGE_BOTTOM
                 };
                 cm_client_info_t raw[CM_MAX_CLIENTS];
-                int cnt = cm_app_get_clients(raw);
+                int cnt = ui_get_clients(raw);
                 if (cnt > 0) {
                     int idx = 0;
                     for (int i = 0; i < CM_MAX_CLIENTS; i++) {
                         if (!raw[i].connected) continue;
                         cm_edge_t e = def_edges[idx % CM_MAX_CLIENTS];
                         idx++;
-                        cm_app_update_client_layout(i, e, 0);
+                        ui_update_client_layout(i, e, 0);
                         cm_config_set_client_layout(&g_ui_cfg, raw[i].ip, e, 0);
                     }
                 }
@@ -850,7 +881,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
         case WM_DESTROY:
             KillTimer(hwnd, TRAY_TIMER_ID);
             Shell_NotifyIconW(NIM_DELETE, &g_nid);
-            cm_app_stop();
+            if (!g_ui_service_mode) {
+                cm_app_stop();
+            }
             PostQuitMessage(0);
             return 0;
     }
@@ -858,15 +891,21 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
 }
 
 int cm_ui_run(cm_config_t *initial_cfg) {
-    char log_path[512];
-    if (cm_app_get_log_path(log_path, sizeof(log_path))) {
-        freopen(log_path, "w", stdout);
-        freopen(log_path, "w", stderr);
-        setvbuf(stdout, NULL, _IOLBF, 0);
-        setvbuf(stderr, NULL, _IOLBF, 0);
+    g_ui_service_mode = cm_service_is_running();
+    if (g_ui_service_mode) {
+        cm_config_set_service_mode(true);
+        cm_config_load(&g_ui_cfg);
+    } else {
+        char log_path[512];
+        if (cm_app_get_log_path(log_path, sizeof(log_path))) {
+            freopen(log_path, "w", stdout);
+            freopen(log_path, "w", stderr);
+            setvbuf(stdout, NULL, _IOLBF, 0);
+            setvbuf(stderr, NULL, _IOLBF, 0);
+        }
+        g_ui_cfg = *initial_cfg;
     }
 
-    g_ui_cfg = *initial_cfg;
     if (g_ui_cfg.role == ROLE_NONE) {
         g_ui_cfg.role = ROLE_CLIENT;
         g_ui_cfg.swap_cmd_ctrl = true;
@@ -900,7 +939,8 @@ int cm_ui_run(cm_config_t *initial_cfg) {
     RECT rc = { 0, 0, 440, 496 };
     AdjustWindowRect(&rc, style, FALSE);
 
-    g_hwnd = CreateWindowExW(0, wc.lpszClassName, L"CrossMouse", style,
+    const wchar_t *win_title = g_ui_service_mode ? L"CrossMouse (Service)" : L"CrossMouse";
+    g_hwnd = CreateWindowExW(0, wc.lpszClassName, win_title, style,
                              CW_USEDEFAULT, CW_USEDEFAULT,
                              rc.right - rc.left, rc.bottom - rc.top,
                              NULL, NULL, hinst, NULL);
@@ -921,7 +961,9 @@ int cm_ui_run(cm_config_t *initial_cfg) {
     wcscpy(g_nid.szTip, L"CrossMouse");
     Shell_NotifyIconW(NIM_ADD, &g_nid);
 
-    cm_app_start(&g_ui_cfg);
+    if (!g_ui_service_mode) {
+        cm_app_start(&g_ui_cfg);
+    }
     update_status_ui();
     SetTimer(g_hwnd, TRAY_TIMER_ID, 500, NULL);
     ShowWindow(g_hwnd, SW_SHOWNORMAL);

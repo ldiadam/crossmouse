@@ -9,6 +9,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include "service_win.h"
 #endif
 
 static void print_usage(const char *prog) {
@@ -24,8 +25,12 @@ static void print_usage(const char *prog) {
         "  --port <port>                  TCP/UDP port (default: %d)\n"
         "  --secret <psk>                 Pre-shared key (default: crossmouse)\n"
         "  --swap-cmd-ctrl                Swap Ctrl and Win/Cmd keys\n"
-        "  --test-ping                    Run handshake + heartbeat test and exit\n",
-        prog, prog, prog, CM_DEFAULT_PORT);
+        "  --test-ping                    Run handshake + heartbeat test and exit\n"
+#ifdef _WIN32
+        "  --install-service              Install & start Windows Service (Admin)\n"
+        "  --uninstall-service            Stop & remove Windows Service (Admin)\n"
+#endif
+        , prog, prog, prog, CM_DEFAULT_PORT);
 }
 
 static cm_edge_t parse_edge(const char *s) {
@@ -84,6 +89,25 @@ int main(int argc, char **argv) {
         AttachConsole(ATTACH_PARENT_PROCESS)) {
         freopen("CONOUT$", "w", stdout);
         freopen("CONOUT$", "w", stderr);
+    }
+
+    if (argc >= 2) {
+        if (strcmp(argv[1], "--install-service") == 0) {
+            return cm_service_install() ? 0 : 1;
+        }
+        if (strcmp(argv[1], "--uninstall-service") == 0) {
+            return cm_service_uninstall() ? 0 : 1;
+        }
+        if (strcmp(argv[1], "--service") == 0) {
+            return cm_service_run_dispatcher();
+        }
+        if (strcmp(argv[1], "--service-worker") == 0) {
+            if (!cm_net_init() || !cm_platform_init()) return 1;
+            int wrc = cm_service_run_worker();
+            cm_platform_shutdown();
+            cm_net_cleanup();
+            return wrc;
+        }
     }
 #endif
 

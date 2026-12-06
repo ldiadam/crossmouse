@@ -28,7 +28,8 @@
 
 Download the latest release from [**Releases**](https://github.com/ldiadam/crossmouse/releases):
 
-- **Windows:** Download `crossmouse-windows-x64.exe` and double-click it.
+- **Windows (Installer — Recommended for UAC & Task Manager):** Download `CrossMouse-Setup.exe` and run it. Installs `CrossMouseService` (runs as `SYSTEM` so mouse & keyboard work over **UAC prompts, Task Manager, elevated apps, and the Lock Screen**) and auto-starts with Windows.
+- **Windows (Portable — Zero Install):** Download `crossmouse-windows-x64.exe` (~420 KB) and double-click it.
   - *If SmartScreen appears:* click **More info → Run anyway**.
 - **macOS:** Download `CrossMouse-macOS.dmg`, drag **CrossMouse.app** to **Applications**, and open it.
   - *First launch (unsigned app):* Right-click **CrossMouse.app → Open** (or **System Settings → Privacy & Security → Open Anyway**).
@@ -85,8 +86,10 @@ If you prefer running from a terminal without the GUI window:
 | `--secret <psk>` | Pre-shared key for LAN authentication (default: `crossmouse`). |
 | `--swap-cmd-ctrl` | Swap `Ctrl` and `Cmd/Win` modifiers between macOS and Windows. |
 | `--test-ping` | Run a quick handshake + heartbeat loopback test and exit. |
+| `--install-service` | *(Windows, Admin)* Install and start `CrossMouseService` for UAC/Task Manager support. |
+| `--uninstall-service` | *(Windows, Admin)* Stop and remove `CrossMouseService`. |
 | `-h`, `--help` | Show CLI usage help. |
 
 ### Config & Logs
-- **Saved Settings:** `~/.crossmouse.conf` (macOS) or `%APPDATA%\crossmouse.conf` (Windows)
-- **GUI Logs:** `/tmp/crossmouse.log` (macOS) or `%TEMP%\crossmouse.log` (Windows)
+- **Portable Mode:** `~/.crossmouse.conf` (macOS) or `%APPDATA%\crossmouse.conf` (Windows); logs in `/tmp/crossmouse.log` or `%TEMP%\crossmouse.log`
+- **Windows Service Mode:** `C:\ProgramData\CrossMouse\crossmouse.conf` and `C:\ProgramData\CrossMouse\crossmouse.log`

@@ -29,10 +29,19 @@ jobs:
           make
           cp crossmouse.exe crossmouse-windows-x64.exe
 
+      - name: Build Windows Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "iscc" }
+          & $iscc installer\crossmouse.iss
+
       - uses: actions/upload-artifact@v4
         with:
           name: windows-bin
-          path: crossmouse-windows-x64.exe
+          path: |
+            crossmouse-windows-x64.exe
+            installer/CrossMouse-Setup.exe
 
   build-macos:
     runs-on: macos-latest
