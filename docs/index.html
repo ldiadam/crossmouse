@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CrossMouse — Lightweight Mouse &amp; Keyboard Sharing for Windows &amp; macOS</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --card: #131822;
+      --border: #232b3b;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding: 2rem 1.25rem;
+    }
+    .wrap { max-width: 820px; margin: 0 auto; }
+    header { text-align: center; padding: 2.5rem 0 2rem; }
+    h1 { font-size: 2.4rem; letter-spacing: -0.02em; margin-bottom: 0.6rem; }
+    .tagline { color: var(--muted); font-size: 1.1rem; max-width: 580px; margin: 0 auto 1.75rem; }
+    .cta { display: flex; gap: 0.75rem; justify-content: center; flex-wrap: wrap; }
+    .btn {
+      display: inline-block;
+      padding: 0.7rem 1.35rem;
+      border-radius: 8px;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 0.95rem;
+      border: 1px solid var(--border);
+      color: var(--text);
+      background: var(--card);
+    }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn:hover { border-color: #3b475e; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 1rem;
+      margin: 2.5rem 0;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem;
+    }
+    .card h3 { font-size: 1.05rem; margin-bottom: 0.4rem; }
+    .card p { color: var(--muted); font-size: 0.92rem; }
+    footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.85rem;
+      margin-top: 3rem;
+      padding-top: 1.5rem;
+      border-top: 1px solid var(--border);
+    }
+    footer a { color: var(--text); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>CrossMouse</h1>
+      <p class="tagline">
+        Share one mouse and keyboard seamlessly across Windows and macOS over your local network.
+        Written in pure C — tiny footprint, zero runtime bloat.
+      </p>
+      <div class="cta">
+        <a class="btn btn-primary" href="https://github.com/ldiadam/crossmouse/releases/latest">Download Latest Release</a>
+        <a class="btn" href="https://github.com/ldiadam/crossmouse">View on GitHub</a>
+      </div>
+    </header>
+
+    <section class="grid">
+      <div class="card">
+        <h3>Ultra-Lightweight</h3>
+        <p>Native Win32 and Cocoa binaries (~100 KB) with no Electron, JVM, or heavy background runtimes.</p>
+      </div>
+      <div class="card">
+        <h3>Windows &amp; macOS</h3>
+        <p>Move your cursor smoothly across screen edges between Windows and macOS with automatic LAN discovery.</p>
+      </div>
+      <div class="card">
+        <h3>Clipboard Sync</h3>
+        <p>Copy text on one machine and paste it directly on the other over the same local connection.</p>
+      </div>
+      <div class="card">
+        <h3>Portable or Service</h3>
+        <p>Run portable on Windows or install as a background Windows Service for UAC and lock-screen support.</p>
+      </div>
+    </section>
+
+    <footer>
+      Open-source software &middot; <a href="https://github.com/ldiadam/crossmouse">github.com/ldiadam/crossmouse</a>
+    </footer>
+  </div>
+</body>
+</html>
