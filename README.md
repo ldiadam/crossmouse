@@ -33,7 +33,8 @@ Download the latest release from [**Releases**](https://github.com/ldiadam/cross
   - *If SmartScreen appears:* click **More info → Run anyway**.
 - **macOS:** Download `CrossMouse-macOS.dmg`, drag **CrossMouse.app** to **Applications**, and open it.
   - *First launch (unsigned app):* Right-click **CrossMouse.app → Open** (or **System Settings → Privacy & Security → Open Anyway**).
-  - *Permissions:* Enable **CrossMouse.app** under **System Settings → Privacy & Security → Accessibility** and **Input Monitoring** (when acting as Master).
+  - *Permissions:* Open **System Settings → Privacy & Security → Accessibility** (and **Input Monitoring** when acting as Master), click **`+`**, add **CrossMouse.app**, toggle it **ON**, then **quit and reopen** CrossMouse.
+  - *Updating / Uninstalling:* If you replace `CrossMouse.app` with a newer version, remove (`-`) and re-add (`+`) it in Accessibility. macOS stores permissions in its system database (`TCC`) and does not auto-remove them when an app is dragged to Trash—remove it with `-` if needed.
 
 ### Quick Setup
 1. On the computer with your physical keyboard & mouse, select **Master** and drag each connected Client screen (`2`, `3`, `4`, `5`) in the **Screen Arrangement** canvas to match your physical desk layout.
