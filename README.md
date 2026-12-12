@@ -1,43 +1,78 @@
 <p align="center">
-  <img src="assets/icon.svg" width="84" height="84" alt="CrossMouse icon">
+  <img src="assets/icon.svg" width="88" height="88" alt="CrossMouse icon">
 </p>
 
 <h1 align="center">CrossMouse</h1>
 
 <p align="center">
-  Lightweight C11 keyboard &amp; mouse sharer across <strong>Windows</strong> and <strong>macOS</strong> over your local network.<br>
-  Zero external dependencies • Native UI • Auto-discovery • Clipboard sync
+  <strong>Share one mouse &amp; keyboard across Windows and macOS over your local network.</strong><br>
+  Pure C11 &bull; ~200 KB app &bull; ~1.6 MB RAM &bull; Zero external dependencies
+</p>
+
+<p align="center">
+  <a href="https://github.com/ldiadam/crossmouse/releases/latest"><img src="https://img.shields.io/github/v/release/ldiadam/crossmouse?style=flat-square&label=Release&color=3b82f6" alt="Latest Release"></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-1f2937?style=flat-square" alt="Windows and macOS">
+  <img src="https://img.shields.io/badge/Language-C11-00599C?style=flat-square" alt="C11">
+  <img src="https://img.shields.io/badge/RAM-~1.6%20MB-10b981?style=flat-square" alt="~1.6 MB RAM">
+</p>
+
+<p align="center">
+  <a href="https://github.com/ldiadam/crossmouse/releases/latest">Download</a> &bull;
+  <a href="https://ldiadam.github.io/crossmouse/">Website</a> &bull;
+  <a href="#quick-setup">Quick Setup</a> &bull;
+  <a href="#build-from-source">Build from Source</a> &bull;
+  <a href="#cli-mode-optional">CLI Mode</a>
 </p>
 
 ---
 
 ## Features
 
-- **Symmetric Multi-Client Master / Client:** Use either your **Mac** or **Windows PC** as the Master to control **up to 4 Client computers** at once.
-- **Visual Screen Adjuster:** Drag-and-drop display arrangement canvas (like Windows/macOS Display Settings) that auto-scales each connected client by its real resolution and lets you snap screens to any edge and align height/position live.
-- **Native Lightweight UI:** Clean status & settings window with System Tray (Windows) and Menu Bar (macOS) integration, plus live logs.
-- **LAN Auto-Discovery:** Client automatically finds the Master on your local network via UDP broadcast—or enter a **Master IP** manually if your router/VPN blocks broadcasts.
-- **Clipboard Sync:** Plain UTF-8 text syncs automatically whenever your cursor crosses between screens.
-- **Cross-OS Key Mapping:** Optional **Swap Ctrl ↔ Cmd** and automatic stuck-modifier release on screen switch.
-- **Low-Latency Wi-Fi QoS:** Sets `TCP_NODELAY` and `IP_TOS` priority so mouse movement stays smooth even under heavy Wi-Fi traffic.
-- **Auto-Reconnect & Panic Hotkey:** Client reconnects automatically; press `Ctrl + Alt + Shift + Esc` (Windows) or `Ctrl + Option + Shift + Esc` (macOS) on Master to force focus back anytime.
+| | |
+| :--- | :--- |
+| **Symmetric Master / Client** | Use either your **Mac** or **Windows PC** as Master to control **up to 4 Client computers** at once. |
+| **Visual Screen Adjuster** | Drag-and-drop display arrangement canvas that auto-scales each client by its real resolution and aligns height/position live. |
+| **Ultra-Lightweight Native UI** | Pure Win32 &amp; Cocoa (~100 KB binary, ~1.6 MB RAM) with System Tray (Windows) and Menu Bar (macOS) integration. |
+| **LAN Auto-Discovery** | Client finds Master automatically via UDP broadcast—or connect directly by IP if your router/VPN blocks broadcasts. |
+| **Clipboard Sync** | Plain UTF-8 text syncs automatically whenever your cursor crosses between screens. |
+| **Cross-OS Key Mapping** | Optional **Swap Ctrl ↔ Cmd** and automatic stuck-modifier release on screen switch. |
+| **Low-Latency Wi-Fi QoS** | Sets `TCP_NODELAY` and `IP_TOS` priority so cursor movement stays smooth even under heavy Wi-Fi traffic. |
+| **Auto-Reconnect &amp; Panic Hotkey** | Client reconnects automatically; press `Ctrl + Alt + Shift + Esc` (Win) or `Ctrl + Option + Shift + Esc` (Mac) to force focus back anytime. |
 
 ---
 
-## Download & Run (No Coding Required)
+## Download &amp; Install
 
-Download the latest release from [**Releases**](https://github.com/ldiadam/crossmouse/releases):
+Get the latest binaries from [**GitHub Releases**](https://github.com/ldiadam/crossmouse/releases/latest):
 
-- **Windows (Installer — Recommended for UAC & Task Manager):** Download `CrossMouse-Setup.exe` and run it. Installs `CrossMouseService` (runs as `SYSTEM` so mouse & keyboard work over **UAC prompts, Task Manager, elevated apps, and the Lock Screen**) and auto-starts with Windows.
-- **Windows (Portable — Zero Install):** Download `crossmouse-windows-x64.exe` (~420 KB) and double-click it.
-  - *If SmartScreen appears:* click **More info → Run anyway**.
-- **macOS:** Download `CrossMouse-macOS.dmg`, drag **CrossMouse.app** to **Applications**, and open it.
-  - *First launch (unsigned app):* Right-click **CrossMouse.app → Open** (or **System Settings → Privacy & Security → Open Anyway**).
-  - *Permissions:* Open **System Settings → Privacy & Security → Accessibility** (and **Input Monitoring** when acting as Master), click **`+`**, add **CrossMouse.app**, toggle it **ON**, then **quit and reopen** CrossMouse.
-  - *Updating / Uninstalling:* If you replace `CrossMouse.app` with a newer version, remove (`-`) and re-add (`+`) it in Accessibility. macOS stores permissions in its system database (`TCC`) and does not auto-remove them when an app is dragged to Trash—remove it with `-` if needed.
+### Windows
+- **Installer (Recommended):** Download `CrossMouse-Setup.exe`. Installs `CrossMouseService` (runs as `SYSTEM` so mouse &amp; keyboard work over **UAC prompts, Task Manager, elevated apps, and the Lock Screen**) and auto-starts with Windows.
+- **Portable (Zero Install):** Download `crossmouse-windows-x64.exe` and double-click it. You can also click **Install Service** inside the app anytime.
 
-### Quick Setup
-1. On the computer with your physical keyboard & mouse, select **Master** and drag each connected Client screen (`2`, `3`, `4`, `5`) in the **Screen Arrangement** canvas to match your physical desk layout.
+<details>
+<summary>Windows SmartScreen note</summary>
+
+Because the binary is not yet code-signed, Windows SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway** (or right-click the `.exe` → **Properties** → check **Unblock**).
+
+</details>
+
+### macOS
+- Download `CrossMouse-macOS.dmg` and drag **CrossMouse.app** into **Applications**.
+
+<details>
+<summary>macOS first-launch &amp; permissions guide</summary>
+
+1. **First Launch (unsigned app):** Right-click **CrossMouse.app → Open** (or **System Settings → Privacy &amp; Security → Open Anyway**).
+2. **Permissions:** Open **System Settings → Privacy &amp; Security → Accessibility** (and **Input Monitoring** when acting as Master), click **`+`**, add **CrossMouse.app**, toggle it **ON**, then **quit and reopen** CrossMouse.
+3. **Updating / Uninstalling:** If you replace `CrossMouse.app` with a newer version, remove (`-`) and re-add (`+`) it in Accessibility. macOS stores permissions in its system database (`TCC`) and does not auto-remove them when an app is dragged to Trash—remove it with `-` if needed.
+
+</details>
+
+---
+
+## Quick Setup
+
+1. On the computer with your physical keyboard &amp; mouse, select **Master** and drag each connected Client screen (`2`, `3`, `4`, `5`) in the **Screen Arrangement** canvas to match your desk layout.
 2. On the second computer, select **Client** (leave **Master IP** as `auto`, or enter the Master's LAN IP shown in its status bar) and check **Swap Ctrl ↔ Cmd** if desired.
 3. Move your cursor past the chosen screen edge to control the other machine!
 
@@ -45,37 +80,51 @@ Download the latest release from [**Releases**](https://github.com/ldiadam/cross
 
 ## Build from Source
 
-### Windows (MinGW `gcc` + `windres` + `make`)
+<table>
+<tr>
+<th>Windows (MinGW <code>gcc</code> + <code>windres</code> + <code>make</code>)</th>
+<th>macOS (<code>clang</code> + <code>make</code>)</th>
+</tr>
+<tr>
+<td>
+
 ```powershell
 make
 ```
 Produces `crossmouse.exe`.
 
-### macOS (`clang` + `make`)
+</td>
+<td>
+
 ```bash
 make       # CLI binary: ./crossmouse
 make app   # macOS bundle: CrossMouse.app
 ```
 
+</td>
+</tr>
+</table>
+
 ---
 
 ## CLI Mode (Optional)
 
-If you prefer running from a terminal without the GUI window:
+Run headless from a terminal without the GUI window:
 
-**Master:**
 ```bash
+# Master
 ./crossmouse --master --edge right --secret mypass
-```
 
-**Client:**
-```bash
+# Client (auto-discover on LAN)
 ./crossmouse --client --swap-cmd-ctrl
-# Or specify the Master IP explicitly:
+
+# Client (explicit Master IP)
 ./crossmouse --client 192.168.1.189 --secret mypass --swap-cmd-ctrl
 ```
 
-### CLI Options
+<details>
+<summary>All CLI options &amp; config paths</summary>
+
 | Flag | Description |
 | :--- | :--- |
 | `--master` | Listen for a client and capture local input at `--edge`. |
@@ -91,6 +140,8 @@ If you prefer running from a terminal without the GUI window:
 | `--uninstall-service` | *(Windows, Admin)* Stop and remove `CrossMouseService`. |
 | `-h`, `--help` | Show CLI usage help. |
 
-### Config & Logs
+**Config &amp; Logs:**
 - **Portable Mode:** `~/.crossmouse.conf` (macOS) or `%APPDATA%\crossmouse.conf` (Windows); logs in `/tmp/crossmouse.log` or `%TEMP%\crossmouse.log`
 - **Windows Service Mode:** `C:\ProgramData\CrossMouse\crossmouse.conf` and `C:\ProgramData\CrossMouse\crossmouse.log`
+
+</details>
