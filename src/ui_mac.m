@@ -623,6 +623,12 @@ static void mac_build_canvas_scene(CGFloat canvas_w, CGFloat canvas_h, mac_canva
     [[NSWorkspace sharedWorkspace] openURL:url];
 }
 
+- (void)onSleepOrWake:(NSNotification *)notification {
+    (void)notification;
+    cm_app_on_sleep_wake();
+    [self refreshStatus:nil];
+}
+
 - (void)quitApp:(id)sender {
     (void)sender;
     [self.statusTimer invalidate];
@@ -774,6 +780,10 @@ static void mac_build_canvas_scene(CGFloat canvas_w, CGFloat canvas_h, mac_canva
     cm_app_start(&g_ui_cfg);
     [self refreshStatus:nil];
     [self openWindow:nil];
+
+    NSNotificationCenter *wsnc = [[NSWorkspace sharedWorkspace] notificationCenter];
+    [wsnc addObserver:self selector:@selector(onSleepOrWake:) name:NSWorkspaceWillSleepNotification object:nil];
+    [wsnc addObserver:self selector:@selector(onSleepOrWake:) name:NSWorkspaceDidWakeNotification object:nil];
 
     self.statusTimer = [NSTimer scheduledTimerWithTimeInterval:0.5
                                                         target:self

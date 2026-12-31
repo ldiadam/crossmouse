@@ -953,6 +953,11 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             }
             return 0;
         }
+        case WM_POWERBROADCAST:
+            if ((wParam == PBT_APMSUSPEND || wParam == PBT_APMRESUMEAUTOMATIC) && !g_ui_service_mode) {
+                cm_app_on_sleep_wake();
+            }
+            return TRUE;
         case WM_CLOSE:
             ShowWindow(hwnd, SW_HIDE);
             return 0;

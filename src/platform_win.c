@@ -565,6 +565,15 @@ static bool master_hit_edge(POINT pt, int *out_slot, cm_socket_t *out_sock,
     return false;
 }
 
+static void win_master_drop_active_client(cm_socket_t sock) {
+    InterlockedExchange(&g_master.active_client, -1);
+    if (sock != CM_INVALID_SOCKET) {
+        cm_tcp_close(sock);
+    }
+    printf("[master] Send failed -> Focus restored to Master\n");
+    fflush(stdout);
+}
+
 static LRESULT CALLBACK low_level_mouse_proc(int nCode, WPARAM wParam, LPARAM lParam) {
     if (nCode < 0) {
         return CallNextHookEx(g_master.mouse_hook, nCode, wParam, lParam);
@@ -591,7 +600,10 @@ static LRESULT CALLBACK low_level_mouse_proc(int nCode, WPARAM wParam, LPARAM lP
                     .x = 1,
                     .y = norm
                 };
-                cm_send_event(sock, &evt);
+                if (!cm_send_event(sock, &evt)) {
+                    win_master_drop_active_client(sock);
+                    return CallNextHookEx(g_master.mouse_hook, nCode, wParam, lParam);
+                }
 
                 char *clip = NULL;
                 size_t clip_len = 0;
@@ -614,6 +626,7 @@ static LRESULT CALLBACK low_level_mouse_proc(int nCode, WPARAM wParam, LPARAM lP
     }
 
     /* Focused on Client: capture & suppress local mouse */
+    bool send_ok = true;
     switch (wParam) {
         case WM_MOUSEMOVE: {
             int32_t dx = (int32_t)(info->pt.x - g_master.center_x);
@@ -621,26 +634,26 @@ static LRESULT CALLBACK low_level_mouse_proc(int nCode, WPARAM wParam, LPARAM lP
             if (dx != 0 || dy != 0) {
                 SetCursorPos(g_master.center_x, g_master.center_y);
                 cm_event_t evt = { .type = CM_EVT_MOUSE_MOVE, .x = dx, .y = dy };
-                cm_send_event(sock, &evt);
+                send_ok = cm_send_event(sock, &evt);
             }
             break;
         }
         case WM_LBUTTONDOWN:
         case WM_LBUTTONUP: {
             cm_event_t evt = { .type = CM_EVT_MOUSE_BTN, .code = CM_BTN_LEFT, .x = (wParam == WM_LBUTTONDOWN) ? 1 : 0 };
-            cm_send_event(sock, &evt);
+            send_ok = cm_send_event(sock, &evt);
             break;
         }
         case WM_RBUTTONDOWN:
         case WM_RBUTTONUP: {
             cm_event_t evt = { .type = CM_EVT_MOUSE_BTN, .code = CM_BTN_RIGHT, .x = (wParam == WM_RBUTTONDOWN) ? 1 : 0 };
-            cm_send_event(sock, &evt);
+            send_ok = cm_send_event(sock, &evt);
             break;
         }
         case WM_MBUTTONDOWN:
         case WM_MBUTTONUP: {
             cm_event_t evt = { .type = CM_EVT_MOUSE_BTN, .code = CM_BTN_MIDDLE, .x = (wParam == WM_MBUTTONDOWN) ? 1 : 0 };
-            cm_send_event(sock, &evt);
+            send_ok = cm_send_event(sock, &evt);
             break;
         }
         case WM_XBUTTONDOWN:
@@ -648,23 +661,27 @@ static LRESULT CALLBACK low_level_mouse_proc(int nCode, WPARAM wParam, LPARAM lP
             WORD xbtn = HIWORD(info->mouseData);
             cm_mouse_btn_t btn = (xbtn == XBUTTON2) ? CM_BTN_X2 : CM_BTN_X1;
             cm_event_t evt = { .type = CM_EVT_MOUSE_BTN, .code = (uint16_t)btn, .x = (wParam == WM_XBUTTONDOWN) ? 1 : 0 };
-            cm_send_event(sock, &evt);
+            send_ok = cm_send_event(sock, &evt);
             break;
         }
         case WM_MOUSEWHEEL: {
             int32_t delta = (int16_t)HIWORD(info->mouseData);
             cm_event_t evt = { .type = CM_EVT_MOUSE_WHEEL, .x = 0, .y = delta };
-            cm_send_event(sock, &evt);
+            send_ok = cm_send_event(sock, &evt);
             break;
         }
         case WM_MOUSEHWHEEL: {
             int32_t delta = (int16_t)HIWORD(info->mouseData);
             cm_event_t evt = { .type = CM_EVT_MOUSE_WHEEL, .x = delta, .y = 0 };
-            cm_send_event(sock, &evt);
+            send_ok = cm_send_event(sock, &evt);
             break;
         }
         default:
             break;
+    }
+    if (!send_ok) {
+        win_master_drop_active_client(sock);
+        return CallNextHookEx(g_master.mouse_hook, nCode, wParam, lParam);
     }
     return 1;
 }
@@ -705,7 +722,10 @@ static LRESULT CALLBACK low_level_kbd_proc(int nCode, WPARAM wParam, LPARAM lPar
     if (key != CM_KEY_NONE) {
         uint16_t code = cm_key_apply_swap((uint16_t)key, g_master.swap_cmd_ctrl);
         cm_event_t evt = { .type = CM_EVT_KEY, .code = code, .x = down ? 1 : 0 };
-        cm_send_event(sock, &evt);
+        if (!cm_send_event(sock, &evt)) {
+            win_master_drop_active_client(sock);
+            return CallNextHookEx(g_master.kbd_hook, nCode, wParam, lParam);
+        }
     }
     return 1;
 }
@@ -914,6 +934,20 @@ void cm_platform_stop_master(void) {
     DWORD tid = g_master.main_thread_id;
     if (tid != 0) {
         PostThreadMessageW(tid, WM_QUIT, 0, 0);
+    }
+}
+
+void cm_platform_on_sleep_wake(void) {
+    InterlockedExchange(&g_master.active_client, -1);
+    win_release_held_modifiers();
+    if (g_master.lock_init) {
+        EnterCriticalSection(&g_master.lock);
+        for (int i = 0; i < CM_MAX_CLIENTS; i++) {
+            if (g_master.clients[i].connected && g_master.clients[i].sock != CM_INVALID_SOCKET) {
+                cm_tcp_close(g_master.clients[i].sock);
+            }
+        }
+        LeaveCriticalSection(&g_master.lock);
     }
 }
 

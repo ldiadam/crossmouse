@@ -610,6 +610,17 @@ static bool master_hit_edge(CGPoint pt, int *out_slot, cm_socket_t *out_sock,
     return false;
 }
 
+static void mac_master_drop_active_client(cm_socket_t sock) {
+    atomic_store(&g_master.active_client, -1);
+    CGAssociateMouseAndMouseCursorPosition(true);
+    CGDisplayShowCursor(CGMainDisplayID());
+    if (sock != CM_INVALID_SOCKET) {
+        cm_tcp_close(sock);
+    }
+    printf("[master] Send failed -> Focus restored to Master\n");
+    fflush(stdout);
+}
+
 static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon) {
     (void)proxy;
     (void)refcon;
@@ -641,7 +652,10 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
                     .x = 1,
                     .y = norm
                 };
-                cm_send_event(sock, &evt);
+                if (!cm_send_event(sock, &evt)) {
+                    mac_master_drop_active_client(sock);
+                    return event;
+                }
 
                 char *clip = NULL;
                 size_t clip_len = 0;
@@ -681,20 +695,29 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
             atomic_store(&g_master.skip_warp_moves, 0);
             if (dx != 0 || dy != 0) {
                 cm_event_t evt = { .type = CM_EVT_MOUSE_MOVE, .x = dx, .y = dy };
-                cm_send_event(sock, &evt);
+                if (!cm_send_event(sock, &evt)) {
+                    mac_master_drop_active_client(sock);
+                    return event;
+                }
             }
             return NULL;
         }
         case kCGEventLeftMouseDown:
         case kCGEventLeftMouseUp: {
             cm_event_t evt = { .type = CM_EVT_MOUSE_BTN, .code = CM_BTN_LEFT, .x = (type == kCGEventLeftMouseDown) ? 1 : 0 };
-            cm_send_event(sock, &evt);
+            if (!cm_send_event(sock, &evt)) {
+                mac_master_drop_active_client(sock);
+                return event;
+            }
             return NULL;
         }
         case kCGEventRightMouseDown:
         case kCGEventRightMouseUp: {
             cm_event_t evt = { .type = CM_EVT_MOUSE_BTN, .code = CM_BTN_RIGHT, .x = (type == kCGEventRightMouseDown) ? 1 : 0 };
-            cm_send_event(sock, &evt);
+            if (!cm_send_event(sock, &evt)) {
+                mac_master_drop_active_client(sock);
+                return event;
+            }
             return NULL;
         }
         case kCGEventOtherMouseDown:
@@ -702,7 +725,10 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
             int64_t btn_num = CGEventGetIntegerValueField(event, kCGMouseEventButtonNumber);
             cm_mouse_btn_t btn = (btn_num == 3) ? CM_BTN_X1 : (btn_num == 4 ? CM_BTN_X2 : CM_BTN_MIDDLE);
             cm_event_t evt = { .type = CM_EVT_MOUSE_BTN, .code = (uint16_t)btn, .x = (type == kCGEventOtherMouseDown) ? 1 : 0 };
-            cm_send_event(sock, &evt);
+            if (!cm_send_event(sock, &evt)) {
+                mac_master_drop_active_client(sock);
+                return event;
+            }
             return NULL;
         }
         case kCGEventScrollWheel: {
@@ -710,7 +736,10 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
             int32_t dx = -(int32_t)CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis2) * 4;
             if (dx != 0 || dy != 0) {
                 cm_event_t evt = { .type = CM_EVT_MOUSE_WHEEL, .x = dx, .y = dy };
-                cm_send_event(sock, &evt);
+                if (!cm_send_event(sock, &evt)) {
+                    mac_master_drop_active_client(sock);
+                    return event;
+                }
             }
             return NULL;
         }
@@ -737,7 +766,10 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
             if (key != CM_KEY_NONE) {
                 uint16_t code = cm_key_apply_swap((uint16_t)key, g_master.swap_cmd_ctrl);
                 cm_event_t evt = { .type = CM_EVT_KEY, .code = code, .x = down ? 1 : 0 };
-                cm_send_event(sock, &evt);
+                if (!cm_send_event(sock, &evt)) {
+                    mac_master_drop_active_client(sock);
+                    return event;
+                }
             }
             return NULL;
         }
@@ -753,7 +785,10 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
                 else if (key == CM_KEY_LSUPER || key == CM_KEY_RSUPER) down = (flags & kCGEventFlagMaskCommand) != 0;
                 uint16_t code = cm_key_apply_swap((uint16_t)key, g_master.swap_cmd_ctrl);
                 cm_event_t evt = { .type = CM_EVT_KEY, .code = code, .x = down ? 1 : 0 };
-                cm_send_event(sock, &evt);
+                if (!cm_send_event(sock, &evt)) {
+                    mac_master_drop_active_client(sock);
+                    return event;
+                }
             }
             return NULL;
         }
@@ -969,6 +1004,29 @@ void cm_platform_stop_master(void) {
     if (rl) {
         CFRunLoopStop(rl);
     }
+}
+
+void cm_platform_on_sleep_wake(void) {
+    /* Restore local cursor & focus immediately */
+    atomic_store(&g_master.active_client, -1);
+    CGAssociateMouseAndMouseCursorPosition(true);
+    CGDisplayShowCursor(CGMainDisplayID());
+
+    /* Reset any stuck client-side input/cursor state */
+    mac_release_held_modifiers();
+    g_client.btn_left = false;
+    g_client.btn_right = false;
+    g_client.btn_middle = false;
+    g_client.cursor_hidden = false;
+
+    /* Close stale Master client sockets so half-open Wi-Fi sessions don't linger */
+    pthread_mutex_lock(&g_master.lock);
+    for (int i = 0; i < CM_MAX_CLIENTS; i++) {
+        if (g_master.clients[i].connected && g_master.clients[i].sock != CM_INVALID_SOCKET) {
+            cm_tcp_close(g_master.clients[i].sock);
+        }
+    }
+    pthread_mutex_unlock(&g_master.lock);
 }
 
 #endif /* __APPLE__ */

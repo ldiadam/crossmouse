@@ -32,5 +32,6 @@ int cm_platform_master_add_client(cm_socket_t sock, const char *ip, const cm_lay
 void cm_platform_master_update_client_layout(int slot, const cm_layout_t *layout);
 int cm_platform_master_get_clients(cm_client_info_t out[CM_MAX_CLIENTS]);
 void cm_platform_stop_master(void);
+void cm_platform_on_sleep_wake(void);
 
 #endif /* CROSSMOUSE_PLATFORM_H */

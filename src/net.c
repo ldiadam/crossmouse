@@ -5,6 +5,7 @@
 #include <string.h>
 
 #ifdef _WIN32
+#include <mstcpip.h>
 #include <ws2tcpip.h>
 #else
 #include <arpa/inet.h>
@@ -24,9 +25,35 @@ static void set_tcp_nodelay(cm_socket_t sock) {
 #ifdef _WIN32
     setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, (const char *)&flag, sizeof(flag));
     setsockopt(sock, IPPROTO_IP, IP_TOS, (const char *)&tos, sizeof(tos));
+    setsockopt(sock, SOL_SOCKET, SO_KEEPALIVE, (const char *)&flag, sizeof(flag));
+    struct tcp_keepalive ka;
+    ka.onoff = 1;
+    ka.keepalivetime = 5000;
+    ka.keepaliveinterval = 2000;
+    DWORD bytes = 0;
+    WSAIoctl(sock, SIO_KEEPALIVE_VALS, &ka, sizeof(ka), NULL, 0, &bytes, NULL, NULL);
 #else
     setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &flag, sizeof(flag));
     setsockopt(sock, IPPROTO_IP, IP_TOS, &tos, sizeof(tos));
+    setsockopt(sock, SOL_SOCKET, SO_KEEPALIVE, &flag, sizeof(flag));
+#ifdef SO_NOSIGPIPE
+    setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &flag, sizeof(flag));
+#endif
+#ifdef TCP_KEEPALIVE
+    int idle = 5;
+    setsockopt(sock, IPPROTO_TCP, TCP_KEEPALIVE, &idle, sizeof(idle));
+#elif defined(TCP_KEEPIDLE)
+    int idle = 5;
+    setsockopt(sock, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+#endif
+#ifdef TCP_KEEPINTVL
+    int intvl = 2;
+    setsockopt(sock, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
+#endif
+#ifdef TCP_KEEPCNT
+    int cnt = 3;
+    setsockopt(sock, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
+#endif
 #endif
 }
 

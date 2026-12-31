@@ -51,6 +51,7 @@ int cm_app_run_cli(const cm_config_t *cfg);
 /* Non-blocking background service control for Tray / Menu Bar UI */
 bool cm_app_start(const cm_config_t *cfg);
 void cm_app_stop(void);
+void cm_app_on_sleep_wake(void);
 void cm_app_update_client_layout(int slot, cm_edge_t edge, int edge_offset);
 int cm_app_get_clients(cm_client_info_t out[CM_MAX_CLIENTS]);
 void cm_app_get_status(char *buf, size_t len);

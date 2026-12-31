@@ -654,3 +654,14 @@ void cm_app_update_client_layout(int slot, cm_edge_t edge, int edge_offset) {
 int cm_app_get_clients(cm_client_info_t out[CM_MAX_CLIENTS]) {
     return cm_platform_master_get_clients(out);
 }
+
+void cm_app_on_sleep_wake(void) {
+    cm_platform_on_sleep_wake();
+    if (g_app.active_sock != CM_INVALID_SOCKET) {
+        cm_socket_t s = g_app.active_sock;
+        g_app.active_sock = CM_INVALID_SOCKET;
+        cm_tcp_close(s);
+    }
+    printf("[app] Sleep/Wake detected -> reset local input & stale connections\n");
+    fflush(stdout);
+}
