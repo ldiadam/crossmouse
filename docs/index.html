@@ -670,9 +670,9 @@
               <td class="dim">No image or drag-and-drop file transfer yet</td>
             </tr>
             <tr>
-              <td>Code Signing</td>
-              <td class="hl">Unsigned open-source</td>
-              <td class="dim">Free solo OSS project — requires 1-time SmartScreen / macOS Accessibility approval (or build from source)</td>
+              <td>Verifiable Builds</td>
+              <td class="hl">GitHub Actions + Attestations</td>
+              <td class="dim">Independent OSS (no paid Apple/MS signing certs) — cryptographically attested via GitHub Actions + SHA-256 checksums, or compile yourself in seconds</td>
             </tr>
             <tr>
               <td>Footprint</td>
@@ -751,6 +751,14 @@
           </a>
         </div>
       </div>
+
+      <div style="margin-top: 20px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px 24px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;">
+        <div>
+          <div style="font-family: var(--font-mono); font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); margin-bottom: 4px;">Prefer to compile it yourself?</div>
+          <div style="font-size: 0.9rem; color: var(--muted);">Pure C11 with zero third-party packages — builds in ~2 seconds with <code>gcc</code> or <code>clang</code>.</div>
+        </div>
+        <pre style="font-family: var(--font-mono); font-size: 0.84rem; background: #090b10; border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; color: var(--text-secondary); overflow-x: auto; max-width: 100%;">git clone https://github.com/ldiadam/crossmouse &amp;&amp; cd crossmouse &amp;&amp; make</pre>
+      </div>
     </section>
 
     <!-- FAQ -->
@@ -774,9 +782,9 @@
         </details>
 
         <details class="faq">
-          <summary>Why does Windows SmartScreen show a warning?</summary>
+          <summary>Why aren&rsquo;t the binaries code-signed (SmartScreen / Gatekeeper)?</summary>
           <div class="faq-body">
-            CrossMouse is free, open-source, and not yet signed with a paid Authenticode certificate. On the SmartScreen popup, click <strong>More info &rarr; Run anyway</strong> (or inspect the full C11 source code and compile it yourself with <code>make</code>).
+            CrossMouse is 100% free, independent open-source software without corporate backing, so we don&rsquo;t pay Apple or Microsoft&rsquo;s annual code-signing fees. Every release binary is compiled publicly in <strong>GitHub Actions</strong> directly from this repository with <strong>SHA-256 checksums</strong> and cryptographic <strong>GitHub Build Provenance Attestations</strong> (verify with <code>gh attestation verify</code>)—or audit the C11 source and compile it yourself in seconds.
           </div>
         </details>
 

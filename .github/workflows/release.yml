@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-windows:
@@ -76,6 +78,19 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        run: |
+          (cd dist && find . -type f -printf '%P\n' | sort | xargs sha256sum > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/crossmouse-windows-x64.exe
+            dist/installer/CrossMouse-Setup.exe
+            dist/CrossMouse-macOS.dmg
 
       - name: Create GitHub Release
         env:

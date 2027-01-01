@@ -55,9 +55,11 @@ Get the latest binaries from [**GitHub Releases**](https://github.com/ldiadam/cr
 - **Portable (Zero Install):** Download `crossmouse-windows-x64.exe` and double-click it. You can also click **Install Service** inside the app anytime.
 
 <details>
-<summary>Windows SmartScreen note</summary>
+<summary>Verifiable builds &amp; Windows SmartScreen note</summary>
 
-Because the binary is not yet code-signed, Windows SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway** (or right-click the `.exe` → **Properties** → check **Unblock**).
+CrossMouse is 100% free, independent open-source software without corporate backing, so we don't pay Apple/Microsoft's annual code-signing fees. Every release binary is built publicly in **GitHub Actions** directly from this repo with **SHA-256 checksums** (`SHA256SUMS.txt`) and cryptographic **GitHub Build Provenance Attestations** (`gh attestation verify <file> --repo ldiadam/crossmouse`).
+
+On Windows SmartScreen, click **More info → Run anyway** (or build from source in 2 seconds with `git clone https://github.com/ldiadam/crossmouse && cd crossmouse && make`).
 
 </details>
 
