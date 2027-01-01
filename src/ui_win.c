@@ -567,7 +567,8 @@ static void update_status_ui(void) {
 
     if (strstr(status, "Connected")) {
         g_status_color = RGB(22, 163, 74);
-    } else if (strstr(status, "Waiting") || strstr(status, "Searching") || strstr(status, "Connecting")) {
+    } else if (strstr(status, "Waiting") || strstr(status, "Searching") ||
+               strstr(status, "Connecting") || strstr(status, "Update") || strstr(status, "Wrong")) {
         g_status_color = RGB(217, 119, 6);
     } else {
         g_status_color = RGB(107, 114, 128);

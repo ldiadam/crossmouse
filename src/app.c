@@ -29,6 +29,7 @@ static struct {
     atomic_bool running;
     atomic_bool stop_requested;
     atomic_bool master_listening;
+    atomic_bool peer_outdated;
     cm_socket_t listen_sock;
     cm_socket_t active_sock;
     char lan_ip[64];
@@ -105,6 +106,10 @@ void cm_app_get_status(char *buf, size_t len) {
             }
             return;
         } else {
+            if (atomic_load(&g_app.peer_outdated)) {
+                snprintf(buf, len, "Master: Update Client to v1.4+ (encrypted)");
+                return;
+            }
             if (g_app.lan_ip[0]) {
                 snprintf(buf, len, "Master: Waiting (%s)", g_app.lan_ip);
             } else {
@@ -369,11 +374,17 @@ static void *master_accept_thread(void *arg) {
         }
 
         char peer_name[64] = { 0 };
-        if (!cm_handshake_server(client, ctx->cfg->secret, peer_name, sizeof(peer_name))) {
-            fprintf(stderr, "[master] Handshake rejected from %s\n", peer_ip);
+        bool outdated = false;
+        if (!cm_handshake_server(client, ctx->cfg->secret, peer_name, sizeof(peer_name), &outdated)) {
+            if (outdated) {
+                atomic_store(&g_app.peer_outdated, true);
+            } else {
+                fprintf(stderr, "[master] Handshake rejected from %s\n", peer_ip);
+            }
             cm_tcp_close(client);
             continue;
         }
+        atomic_store(&g_app.peer_outdated, false);
 
         const char *client_id = peer_name[0] ? peer_name : peer_ip;
         cm_layout_t layout = pick_layout_for_client(ctx->cfg, client_id);
@@ -428,7 +439,7 @@ static int run_master(const cm_config_t *cfg) {
         char peer_name[64] = { 0 };
         cm_socket_t client = cm_tcp_accept(listen_sock, peer_ip, sizeof(peer_ip));
         if (client != CM_INVALID_SOCKET) {
-            if (cm_handshake_server(client, cfg->secret, peer_name, sizeof(peer_name))) {
+            if (cm_handshake_server(client, cfg->secret, peer_name, sizeof(peer_name), NULL)) {
                 cm_event_t hb = { .type = CM_EVT_HEARTBEAT, .x = 42, .y = 99 };
                 if (cm_send_event(client, &hb)) {
                     printf("[master] Sent test heartbeat\n");
@@ -510,12 +521,20 @@ static int run_client(const cm_config_t *cfg) {
         }
         g_app.active_sock = sock;
 
-        if (!cm_handshake_client(sock, cfg->secret)) {
-            fprintf(stderr, "[client] Handshake rejected by master\n");
+        bool outdated = false;
+        if (!cm_handshake_client(sock, cfg->secret, &outdated)) {
+            if (outdated) {
+                set_status("Client: Update Master to v1.4+ (encrypted)", NULL);
+                fprintf(stderr, "[client] Master is on an older unencrypted version (<= v1.3). Please update Master to v1.4+.\n");
+            } else {
+                set_status("Client: Wrong secret / auth failed", NULL);
+                fprintf(stderr, "[client] Handshake rejected (wrong secret)\n");
+            }
+            fflush(stderr);
             g_app.active_sock = CM_INVALID_SOCKET;
             cm_tcp_close(sock);
             if (cfg->test_ping) return 1;
-            cm_sleep_ms(1000);
+            cm_sleep_ms(2500);
             continue;
         }
 
@@ -591,6 +610,7 @@ bool cm_app_start(const cm_config_t *cfg) {
     }
     atomic_store(&g_app.stop_requested, false);
     atomic_store(&g_app.master_listening, false);
+    atomic_store(&g_app.peer_outdated, false);
     atomic_store(&g_app.running, true);
     set_status("Starting...", NULL);
 

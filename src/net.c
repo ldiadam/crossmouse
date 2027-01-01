@@ -424,13 +424,24 @@ static bool compute_handshake_auth(const char *secret, const char *label,
 }
 
 bool cm_handshake_server(cm_socket_t sock, const char *secret,
-                         char *out_client_name, size_t out_client_name_len) {
+                         char *out_client_name, size_t out_client_name_len,
+                         bool *out_outdated_peer) {
+    if (out_outdated_peer) *out_outdated_peer = false;
     /* 1. Receive client hello: magic[8] + client_nonce[16] + client_name[32] = 56 bytes */
     uint8_t hello[CM_MAGIC_LEN + CM_NONCE_LEN + CM_CLIENT_NAME_LEN];
-    if (!cm_tcp_recv_all(sock, hello, sizeof(hello))) {
+    /* Read magic first so a 40-byte v1.3 CMOUSE01 client doesn't block waiting for 56 bytes */
+    if (!cm_tcp_recv_all(sock, hello, CM_MAGIC_LEN)) {
         return false;
     }
     if (memcmp(hello, CM_MAGIC, CM_MAGIC_LEN) != 0) {
+        if (memcmp(hello, "CMOUSE01", 8) == 0) {
+            if (out_outdated_peer) *out_outdated_peer = true;
+            fprintf(stderr, "[master] Client is on an older unencrypted version (<= v1.3). Please update Client to v1.4+.\n");
+            fflush(stderr);
+        }
+        return false;
+    }
+    if (!cm_tcp_recv_all(sock, hello + CM_MAGIC_LEN, sizeof(hello) - CM_MAGIC_LEN)) {
         return false;
     }
 
@@ -486,7 +497,9 @@ bool cm_handshake_server(cm_socket_t sock, const char *secret,
     return true;
 }
 
-bool cm_handshake_client(cm_socket_t sock, const char *secret) {
+bool cm_handshake_client(cm_socket_t sock, const char *secret,
+                         bool *out_outdated_peer) {
+    if (out_outdated_peer) *out_outdated_peer = false;
     /* 1. Send client hello: magic[8] + client_nonce[16] + client_name[32] */
     uint8_t c_nonce[CM_NONCE_LEN];
     char client_name[CM_CLIENT_NAME_LEN];
@@ -501,9 +514,10 @@ bool cm_handshake_client(cm_socket_t sock, const char *secret) {
         return false;
     }
 
-    /* 2. Receive and verify server_auth */
+    /* 2. Receive and verify server_auth (48 bytes; an older v1.3 Master only sends 1 byte 0x00 and closes) */
     uint8_t srv_reply[CM_NONCE_LEN + 32];
     if (!cm_tcp_recv_all(sock, srv_reply, sizeof(srv_reply))) {
+        if (out_outdated_peer) *out_outdated_peer = true;
         return false;
     }
     const uint8_t *m_nonce = srv_reply;

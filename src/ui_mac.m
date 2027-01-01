@@ -544,7 +544,8 @@ static void mac_build_canvas_scene(CGFloat canvas_w, CGFloat canvas_h, mac_canva
     NSColor *dotColor = [NSColor secondaryLabelColor];
     if (strstr(buf, "Connected")) {
         dotColor = [NSColor systemGreenColor];
-    } else if (strstr(buf, "Waiting") || strstr(buf, "Searching") || strstr(buf, "Connecting")) {
+    } else if (strstr(buf, "Waiting") || strstr(buf, "Searching") ||
+               strstr(buf, "Connecting") || strstr(buf, "Update") || strstr(buf, "Wrong")) {
         dotColor = [NSColor systemOrangeColor];
     }
     self.statusLabel.stringValue = [NSString stringWithFormat:@"●  %@", s];
