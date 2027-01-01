@@ -24,6 +24,10 @@
   <a href="#cli-mode-optional">CLI Mode</a>
 </p>
 
+<p align="center">
+  <img src="assets/showcase.jpg" width="100%" alt="CrossMouse Hero Showcase">
+</p>
+
 ---
 
 ## Features
