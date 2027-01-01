@@ -85,6 +85,15 @@ bool cm_service_install(void) {
 
     SC_HANDLE svc = OpenServiceW(scm, CM_SERVICE_NAME, SERVICE_ALL_ACCESS);
     if (svc) {
+        SERVICE_STATUS st;
+        if (ControlService(svc, SERVICE_CONTROL_STOP, &st)) {
+            for (int i = 0; i < 25; i++) {
+                Sleep(200);
+                if (QueryServiceStatus(svc, &st) && st.dwCurrentState == SERVICE_STOPPED) {
+                    break;
+                }
+            }
+        }
         ChangeServiceConfigW(
             svc, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
             cmd_line, NULL, NULL, NULL, NULL, NULL, CM_SERVICE_DISPLAY);

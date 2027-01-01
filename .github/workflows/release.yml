@@ -26,15 +26,19 @@ jobs:
       - name: Build Windows binary
         shell: msys2 {0}
         run: |
-          make
+          VER="${GITHUB_REF_NAME#v}"
+          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+ ]]; then VER="1.2.3"; fi
+          make VERSION="$VER"
           cp crossmouse.exe crossmouse-windows-x64.exe
 
       - name: Build Windows Installer (Inno Setup)
         shell: pwsh
         run: |
+          $ver = "$env:GITHUB_REF_NAME" -replace '^v', ''
+          if ($ver -notmatch '^\d+\.\d+') { $ver = '1.2.3' }
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { $iscc = "iscc" }
-          & $iscc installer\crossmouse.iss
+          & $iscc "/DMyAppVersion=$ver" installer\crossmouse.iss
 
       - uses: actions/upload-artifact@v4
         with:
@@ -50,7 +54,9 @@ jobs:
 
       - name: Build macOS CrossMouse.dmg
         run: |
-          make app
+          VER="${GITHUB_REF_NAME#v}"
+          if [[ ! "$VER" =~ ^[0-9]+\.[0-9]+ ]]; then VER="1.2.3"; fi
+          make app VERSION="$VER"
           mkdir -p dmg_root
           cp -R CrossMouse.app dmg_root/
           ln -s /Applications dmg_root/Applications

@@ -7,6 +7,7 @@
 #include <string.h>
 #include "platform.h"
 #include "ui.h"
+#include "updater.h"
 
 static cm_config_t g_ui_cfg;
 
@@ -623,6 +624,55 @@ static void mac_build_canvas_scene(CGFloat canvas_w, CGFloat canvas_h, mac_canva
     [[NSWorkspace sharedWorkspace] openURL:url];
 }
 
+- (void)checkForUpdatesManual:(BOOL)manual {
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_LOW, 0), ^{
+        cm_update_info_t info;
+        bool ok = cm_updater_check(false, &info);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (ok && info.has_update) {
+                [NSApp activateIgnoringOtherApps:YES];
+                NSAlert *alert = [[NSAlert alloc] init];
+                alert.alertStyle = NSAlertStyleInformational;
+                alert.messageText = [NSString stringWithFormat:@"CrossMouse %s is available", info.tag_name];
+                alert.informativeText = [NSString stringWithFormat:
+                    @"Current version: v%s\n\nWhat's New:\n%s", CM_VERSION, info.changelog];
+                [alert addButtonWithTitle:@"Download & Open DMG"];
+                [alert addButtonWithTitle:@"View on GitHub"];
+                [alert addButtonWithTitle:@"Later"];
+
+                NSModalResponse resp = [alert runModal];
+                if (resp == NSAlertFirstButtonReturn) {
+                    cm_update_info_t copy = info;
+                    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                        cm_updater_apply(&copy, false);
+                    });
+                } else if (resp == NSAlertSecondButtonReturn) {
+                    NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:info.html_url]];
+                    if (url) [[NSWorkspace sharedWorkspace] openURL:url];
+                }
+            } else if (manual) {
+                [NSApp activateIgnoringOtherApps:YES];
+                NSAlert *alert = [[NSAlert alloc] init];
+                alert.alertStyle = NSAlertStyleInformational;
+                if (ok) {
+                    alert.messageText = @"You're up to date!";
+                    alert.informativeText = [NSString stringWithFormat:@"CrossMouse v%s is the latest version.", CM_VERSION];
+                } else {
+                    alert.messageText = @"Update Check Failed";
+                    alert.informativeText = @"Could not reach GitHub Releases. Please check your internet connection.";
+                }
+                [alert addButtonWithTitle:@"OK"];
+                [alert runModal];
+            }
+        });
+    });
+}
+
+- (void)onCheckForUpdates:(id)sender {
+    (void)sender;
+    [self checkForUpdatesManual:YES];
+}
+
 - (void)onSleepOrWake:(NSNotification *)notification {
     (void)notification;
     cm_app_on_sleep_wake();
@@ -767,6 +817,13 @@ static void mac_build_canvas_scene(CGFloat canvas_w, CGFloat canvas_h, mac_canva
     openItem.target = self;
     [menu addItem:openItem];
 
+    NSMenuItem *updItem = [[NSMenuItem alloc] initWithTitle:@"Check for Updates..."
+                                                     action:@selector(onCheckForUpdates:)
+                                              keyEquivalent:@""];
+    updItem.target = self;
+    [menu addItem:updItem];
+    [menu addItem:[NSMenuItem separatorItem]];
+
     NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit CrossMouse"
                                                       action:@selector(quitApp:)
                                                keyEquivalent:@"q"];
@@ -790,6 +847,7 @@ static void mac_build_canvas_scene(CGFloat canvas_w, CGFloat canvas_h, mac_canva
                                                       selector:@selector(refreshStatus:)
                                                       userInfo:nil
                                                        repeats:YES];
+    [self checkForUpdatesManual:NO];
 }
 
 @end

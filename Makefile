@@ -1,13 +1,14 @@
 CC := gcc
-CFLAGS := -std=c11 -O2 -Wall -Wextra -Werror
+VERSION ?= 1.2.3
+CFLAGS := -std=c11 -O2 -Wall -Wextra -Werror -DCM_VERSION_RAW=$(VERSION)
 
 SRCS := src/main.c src/app.c src/net.c
 
 ifeq ($(OS),Windows_NT)
     TARGET := crossmouse.exe
-    SRCS += src/platform_win.c src/ui_win.c src/service_win.c
+    SRCS += src/platform_win.c src/ui_win.c src/service_win.c src/updater_win.c
     RES_OBJ := assets/crossmouse_res.o
-    LDFLAGS := -mwindows -lws2_32 -luser32 -lshell32 -lgdi32 -ladvapi32 -lwtsapi32
+    LDFLAGS := -mwindows -lws2_32 -luser32 -lshell32 -lgdi32 -ladvapi32 -lwtsapi32 -lwinhttp
 else
     UNAME_S := $(shell uname -s)
     TARGET := crossmouse
@@ -15,7 +16,7 @@ else
     ifeq ($(UNAME_S),Darwin)
         CC := clang
         CFLAGS += -fobjc-arc
-        SRCS += src/platform_mac.c src/ui_mac.m
+        SRCS += src/platform_mac.c src/ui_mac.m src/updater_mac.m
         LDFLAGS := -framework ApplicationServices -framework Cocoa -lpthread
     endif
 endif
@@ -41,8 +42,8 @@ app: $(TARGET)
 	  '  <key>CFBundleName</key><string>CrossMouse</string>' \
 	  '  <key>CFBundleDisplayName</key><string>CrossMouse</string>' \
 	  '  <key>CFBundleIdentifier</key><string>com.crossmouse.app</string>' \
-	  '  <key>CFBundleVersion</key><string>1.0</string>' \
-	  '  <key>CFBundleShortVersionString</key><string>1.0</string>' \
+	  '  <key>CFBundleVersion</key><string>$(VERSION)</string>' \
+	  '  <key>CFBundleShortVersionString</key><string>$(VERSION)</string>' \
 	  '  <key>CFBundleExecutable</key><string>crossmouse</string>' \
 	  '  <key>CFBundleIconFile</key><string>AppIcon</string>' \
 	  '  <key>CFBundlePackageType</key><string>APPL</string>' \

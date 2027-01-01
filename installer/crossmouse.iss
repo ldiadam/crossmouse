@@ -1,7 +1,11 @@
+#ifndef MyAppVersion
+  #define MyAppVersion "1.2.3"
+#endif
+
 [Setup]
 AppId={{7A4E5D2B-4E1A-4D7E-9A55-2F2B9B7B8C11}
 AppName=CrossMouse
-AppVersion=1.2.0
+AppVersion={#MyAppVersion}
 AppPublisher=CrossMouse
 DefaultDirName={autopf}\CrossMouse
 DefaultGroupName=CrossMouse
@@ -36,3 +40,13 @@ Filename: "{app}\crossmouse.exe"; Description: "Open CrossMouse"; Flags: nowait 
 
 [UninstallRun]
 Filename: "{app}\crossmouse.exe"; Parameters: "--uninstall-service"; Flags: runhidden waituntilterminated; RunOnceId: "UninstallCrossMouseService"
+
+[Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  Exec(ExpandConstant('{sys}\sc.exe'), 'stop CrossMouseService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(600);
+  Result := '';
+end;

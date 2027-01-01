@@ -3,6 +3,7 @@
 #include "ui.h"
 #include "platform.h"
 #include "service_win.h"
+#include "updater.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -12,10 +13,12 @@
 #include <shellapi.h>
 
 #define WM_TRAY_ICON (WM_APP + 10)
+#define WM_UPDATE_RESULT (WM_APP + 11)
 #define TRAY_TIMER_ID 1
 
 enum {
     IDM_OPEN_WIN = 1001,
+    IDM_CHECK_UPDATE,
     IDM_QUIT,
     IDC_STATUS = 2001,
     IDC_GRP_ARR,
@@ -681,6 +684,7 @@ static void show_tray_menu(HWND hwnd) {
     if (!menu) return;
 
     AppendMenuW(menu, MF_STRING, IDM_OPEN_WIN, L"Open CrossMouse");
+    AppendMenuW(menu, MF_STRING, IDM_CHECK_UPDATE, L"Check for Updates...");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
     AppendMenuW(menu, MF_STRING, IDM_QUIT, L"Quit CrossMouse");
 
@@ -871,6 +875,72 @@ static void toggle_windows_service(void) {
     update_status_ui();
 }
 
+typedef struct {
+    bool manual;
+    bool ok;
+    cm_update_info_t info;
+} win_update_res_t;
+
+static DWORD WINAPI update_check_thread(LPVOID arg) {
+    bool manual = (arg != NULL);
+    win_update_res_t *res = (win_update_res_t *)calloc(1, sizeof(win_update_res_t));
+    if (!res) return 0;
+    res->manual = manual;
+    res->ok = cm_updater_check(g_ui_service_mode, &res->info);
+    if (g_hwnd) {
+        PostMessageW(g_hwnd, WM_UPDATE_RESULT, 0, (LPARAM)res);
+    } else {
+        free(res);
+    }
+    return 0;
+}
+
+static void start_update_check(bool manual) {
+    HANDLE h = CreateThread(NULL, 0, update_check_thread, manual ? (LPVOID)1 : NULL, 0, NULL);
+    if (h) CloseHandle(h);
+}
+
+static void handle_update_result(HWND hwnd, win_update_res_t *res) {
+    if (!res) return;
+    if (res->ok && res->info.has_update) {
+        char body_utf8[2560];
+        snprintf(body_utf8, sizeof(body_utf8),
+                 "CrossMouse %s is available (you have v%s).\r\n\r\n"
+                 "What's New:\r\n%s\r\n\r\n"
+                 "Download and update now?",
+                 res->info.tag_name, CM_VERSION, res->info.changelog);
+
+        int wlen = MultiByteToWideChar(CP_UTF8, 0, body_utf8, -1, NULL, 0);
+        wchar_t *wbody = (wlen > 0) ? (wchar_t *)malloc((size_t)wlen * sizeof(wchar_t)) : NULL;
+        if (wbody) {
+            MultiByteToWideChar(CP_UTF8, 0, body_utf8, -1, wbody, wlen);
+            int ans = MessageBoxW(hwnd, wbody, L"CrossMouse Update Available",
+                                  MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND);
+            free(wbody);
+            if (ans == IDYES) {
+                if (cm_updater_apply(&res->info, g_ui_service_mode)) {
+                    DestroyWindow(hwnd);
+                } else {
+                    wchar_t wurl[256];
+                    MultiByteToWideChar(CP_UTF8, 0, res->info.html_url, -1, wurl, 256);
+                    ShellExecuteW(NULL, L"open", wurl, NULL, NULL, SW_SHOWNORMAL);
+                }
+            }
+        }
+    } else if (res->manual) {
+        if (res->ok) {
+            wchar_t msg[128];
+            _snwprintf(msg, 128, L"You're up to date! (CrossMouse v%hs)", CM_VERSION);
+            msg[127] = L'\0';
+            MessageBoxW(hwnd, msg, L"CrossMouse", MB_OK | MB_ICONINFORMATION);
+        } else {
+            MessageBoxW(hwnd, L"Could not check for updates. Please check your internet connection.",
+                        L"CrossMouse", MB_OK | MB_ICONWARNING);
+        }
+    }
+    free(res);
+}
+
 static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_TRAY_ICON:
@@ -884,6 +954,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             if (wParam == TRAY_TIMER_ID) {
                 update_status_ui();
             }
+            return 0;
+        case WM_UPDATE_RESULT:
+            handle_update_result(hwnd, (win_update_res_t *)lParam);
             return 0;
         case WM_CTLCOLORSTATIC: {
             HWND target = (HWND)lParam;
@@ -904,6 +977,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM
             int code = HIWORD(wParam);
             if (id == IDM_OPEN_WIN) {
                 show_main_window();
+            } else if (id == IDM_CHECK_UPDATE) {
+                start_update_check(true);
             } else if (id == IDM_QUIT || id == IDC_QUIT_BTN) {
                 DestroyWindow(hwnd);
             } else if (id == IDC_CLEAR_BTN && code == BN_CLICKED) {
@@ -1049,6 +1124,7 @@ int cm_ui_run(cm_config_t *initial_cfg) {
     }
     update_status_ui();
     SetTimer(g_hwnd, TRAY_TIMER_ID, 500, NULL);
+    start_update_check(false);
     ShowWindow(g_hwnd, SW_SHOWNORMAL);
 
     MSG msg;
