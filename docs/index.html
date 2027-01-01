@@ -3,133 +3,829 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CrossMouse — Lightweight Mouse &amp; Keyboard Sharing for Windows &amp; macOS</title>
+  <title>CrossMouse — One Mouse. Every Screen. Zero Bloat.</title>
+  <meta name="description" content="Ultra-lightweight pure C11 mouse, keyboard, and clipboard sharing between Windows and macOS over LAN. ~200 KB app, ~1.6 MB RAM, drag-and-drop screen adjuster, Windows UAC support." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='28' fill='%23111317'/%3E%3Crect x='16' y='26' width='43' height='66' rx='8' fill='%231E232C' stroke='%233B4252' stroke-width='2'/%3E%3Crect x='69' y='42' width='43' height='58' rx='8' fill='%231E232C' stroke='%233B4252' stroke-width='2'/%3E%3Cline x1='64' y1='42' x2='64' y2='92' stroke='%2364748B' stroke-width='1.8' stroke-dasharray='3 4'/%3E%3Cpath d='M51 47 L84 68 L69 72 L75 87 L67 90 L61 75 L51 84 Z' fill='%23FFFFFF' stroke='%23111317' stroke-width='3.2' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <style>
     :root {
-      --bg: #0b0e14;
-      --card: #131822;
-      --border: #232b3b;
-      --text: #e6edf3;
-      --muted: #8b949e;
-      --accent: #3b82f6;
-      --accent-hover: #2563eb;
+      --bg: #090b10;
+      --bg-elevated: #10141d;
+      --card: #131823;
+      --card-hover: #181f2e;
+      --border: #222a3a;
+      --border-strong: #334155;
+      --text: #f8fafc;
+      --text-secondary: #cbd5e1;
+      --muted: #94a3b8;
+      --accent: #22c55e;
+      --accent-hover: #16a34a;
+      --accent-surface: rgba(34, 197, 94, 0.12);
+      --blue: #38bdf8;
+      --blue-surface: rgba(56, 189, 248, 0.12);
+      --radius: 14px;
+      --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
     }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
+      font-family: var(--font-sans);
+      background:
+        radial-gradient(ellipse 80% 50% at 50% -10%, rgba(56, 189, 248, 0.09), transparent 60%),
+        radial-gradient(ellipse 60% 40% at 80% 10%, rgba(34, 197, 94, 0.06), transparent 55%),
+        var(--bg);
       color: var(--text);
       line-height: 1.6;
-      padding: 2rem 1.25rem;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
     }
-    .wrap { max-width: 820px; margin: 0 auto; }
-    header { text-align: center; padding: 2.5rem 0 2rem; }
-    h1 { font-size: 2.4rem; letter-spacing: -0.02em; margin-bottom: 0.6rem; }
-    .tagline { color: var(--muted); font-size: 1.1rem; max-width: 580px; margin: 0 auto 1.75rem; }
-    .cta { display: flex; gap: 0.75rem; justify-content: center; flex-wrap: wrap; }
-    .btn {
-      display: inline-block;
-      padding: 0.7rem 1.35rem;
+
+    a { color: inherit; text-decoration: none; }
+    a:focus-visible, button:focus-visible, summary:focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 2px;
+      border-radius: 6px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Navbar */
+    .nav {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(9, 11, 16, 0.82);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid rgba(34, 42, 58, 0.7);
+    }
+    .nav-inner {
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: -0.01em;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    .nav-links a { transition: color 0.18s ease; }
+    .nav-links a:hover { color: var(--text); }
+    .nav-cta {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
       border-radius: 8px;
-      text-decoration: none;
-      font-weight: 600;
-      font-size: 0.95rem;
+      background: var(--card);
       border: 1px solid var(--border);
       color: var(--text);
-      background: var(--card);
+      font-size: 0.86rem;
+      font-weight: 600;
+      transition: border-color 0.18s ease, background 0.18s ease;
     }
-    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-    .btn-primary:hover { background: var(--accent-hover); }
-    .btn:hover { border-color: #3b475e; }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-      gap: 1rem;
-      margin: 2.5rem 0;
+    .nav-cta:hover {
+      border-color: var(--border-strong);
+      background: var(--card-hover);
     }
-    .card {
+
+    /* Hero */
+    .hero {
+      padding: 72px 0 48px;
+      text-align: center;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
       background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 1.25rem;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      color: var(--text-secondary);
+      margin-bottom: 24px;
     }
-    .card h3 { font-size: 1.05rem; margin-bottom: 0.4rem; }
-    .card p { color: var(--muted); font-size: 0.92rem; }
-    footer {
-      text-align: center;
+    .pill-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 8px rgba(34, 197, 94, 0.7);
+    }
+    .hero h1 {
+      font-size: clamp(2.35rem, 5.5vw, 3.85rem);
+      font-weight: 700;
+      line-height: 1.08;
+      letter-spacing: -0.035em;
+      max-width: 780px;
+      margin: 0 auto 20px;
+    }
+    .hero h1 span {
+      background: linear-gradient(180deg, #ffffff 20%, #94a3b8 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .hero-sub {
+      font-size: clamp(1.02rem, 2vw, 1.2rem);
       color: var(--muted);
-      font-size: 0.85rem;
-      margin-top: 3rem;
-      padding-top: 1.5rem;
-      border-top: 1px solid var(--border);
+      max-width: 630px;
+      margin: 0 auto 32px;
     }
-    footer a { color: var(--text); text-decoration: none; }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      min-height: 46px;
+      padding: 0 22px;
+      border-radius: 10px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.16s ease, background 0.18s ease, border-color 0.18s ease;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+    }
+    .btn:hover {
+      border-color: var(--border-strong);
+      background: var(--card-hover);
+      transform: translateY(-1px);
+    }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #052e16;
+    }
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+      color: #031f0f;
+    }
+    .hero-note {
+      font-size: 0.82rem;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      margin-bottom: 44px;
+    }
+
+    /* Showcase frame */
+    .showcase-wrap {
+      position: relative;
+      border-radius: 16px;
+      padding: 6px;
+      background: linear-gradient(180deg, rgba(148, 163, 184, 0.22), rgba(34, 42, 58, 0.4));
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65);
+    }
+    .showcase-wrap img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border-radius: 12px;
+      background: #0b0e14;
+    }
+
+    /* Metrics strip */
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin: 40px 0 88px;
+    }
+    .metric {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 18px;
+      text-align: center;
+    }
+    .metric-val {
+      font-family: var(--font-mono);
+      font-size: 1.55rem;
+      font-weight: 700;
+      color: var(--text);
+      letter-spacing: -0.02em;
+      margin-bottom: 4px;
+    }
+    .metric-val.green { color: var(--accent); }
+    .metric-lbl {
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+
+    /* Section headers */
+    section { margin-bottom: 92px; }
+    .sec-head {
+      text-align: center;
+      max-width: 620px;
+      margin: 0 auto 40px;
+    }
+    .sec-kicker {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      margin-bottom: 10px;
+    }
+    .sec-head h2 {
+      font-size: clamp(1.65rem, 3.2vw, 2.3rem);
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      margin-bottom: 12px;
+    }
+    .sec-head p {
+      color: var(--muted);
+      font-size: 0.98rem;
+    }
+
+    /* Bento Features */
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .feat {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      transition: border-color 0.2s ease, transform 0.2s ease;
+    }
+    .feat:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-2px);
+    }
+    .feat-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 16px;
+      color: var(--blue);
+    }
+    .feat-icon.green { color: var(--accent); }
+    .feat h3 {
+      font-size: 1.04rem;
+      font-weight: 600;
+      margin-bottom: 8px;
+      letter-spacing: -0.01em;
+    }
+    .feat p {
+      font-size: 0.9rem;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+
+    /* Comparison Table */
+    .compare-wrap {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow-x: auto;
+    }
+    table.compare {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 560px;
+      font-size: 0.92rem;
+    }
+    .compare th, .compare td {
+      padding: 16px 20px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+    .compare tr:last-child td { border-bottom: none; }
+    .compare th {
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      font-family: var(--font-mono);
+      background: rgba(255, 255, 255, 0.02);
+    }
+    .compare th.hl, .compare td.hl {
+      background: rgba(34, 197, 94, 0.06);
+      color: var(--text);
+      font-weight: 600;
+    }
+    .compare th.hl { color: var(--accent); }
+    .compare td.dim { color: var(--muted); }
+
+    /* Steps */
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .step {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+    }
+    .step-num {
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      color: var(--accent);
+      background: var(--accent-surface);
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 6px;
+      margin-bottom: 14px;
+      font-weight: 600;
+    }
+    .step h3 { font-size: 1.02rem; margin-bottom: 8px; }
+    .step p { font-size: 0.9rem; color: var(--muted); }
+
+    /* Download cards */
+    .dl-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .dl-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 26px 22px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .dl-card.featured {
+      border-color: rgba(34, 197, 94, 0.55);
+      background: linear-gradient(180deg, rgba(34, 197, 94, 0.07), var(--card) 55%);
+    }
+    .dl-tag {
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--accent);
+      margin-bottom: 8px;
+      display: inline-block;
+    }
+    .dl-tag.muted { color: var(--muted); }
+    .dl-card h3 { font-size: 1.12rem; margin-bottom: 8px; }
+    .dl-card p { font-size: 0.88rem; color: var(--muted); }
+    .dl-card .btn { width: 100%; }
+
+    /* FAQ Accordion */
+    .faq-list {
+      max-width: 780px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    details.faq {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+    }
+    details.faq summary {
+      font-weight: 600;
+      font-size: 0.98rem;
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    details.faq summary::-webkit-details-marker { display: none; }
+    details.faq summary::after {
+      content: "+";
+      font-family: var(--font-mono);
+      font-size: 1.15rem;
+      color: var(--muted);
+      transition: transform 0.2s ease;
+    }
+    details.faq[open] summary::after {
+      content: "−";
+      color: var(--accent);
+    }
+    details.faq .faq-body {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      font-size: 0.9rem;
+      color: var(--muted);
+      line-height: 1.65;
+    }
+    details.faq code {
+      font-family: var(--font-mono);
+      font-size: 0.84em;
+      background: rgba(255, 255, 255, 0.06);
+      padding: 2px 6px;
+      border-radius: 5px;
+      color: var(--text-secondary);
+    }
+    details.faq ol {
+      padding-left: 1.25rem;
+      margin-top: 8px;
+    }
+    details.faq li { margin-bottom: 6px; }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 36px 0 48px;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .footer-links {
+      display: flex;
+      gap: 20px;
+    }
+    .footer-links a:hover { color: var(--text); }
+
+    @media (max-width: 860px) {
+      .bento, .steps, .dl-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .nav-links { display: none; }
+    }
+    @media (max-width: 560px) {
+      .bento, .steps, .dl-grid { grid-template-columns: 1fr; }
+      .hero { padding: 48px 0 36px; }
+      section { margin-bottom: 64px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition: none !important; }
+    }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <header>
-      <svg width="72" height="72" viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg" style="margin-bottom: 1rem; filter: drop-shadow(0 6px 18px rgba(0,0,0,0.45));">
-        <defs>
-          <linearGradient id="cmbg" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stop-color="#171A21"/>
-            <stop offset="100%" stop-color="#0E1015"/>
-          </linearGradient>
-        </defs>
-        <rect width="128" height="128" rx="28" fill="url(#cmbg)"/>
-        <rect x="1.5" y="1.5" width="125" height="125" rx="26.5" fill="none" stroke="#282E3A" stroke-width="1.5"/>
-        <rect x="16" y="26" width="43" height="66" rx="8" fill="#1E232C" stroke="#3B4252" stroke-width="2"/>
-        <rect x="69" y="42" width="43" height="58" rx="8" fill="#1E232C" stroke="#3B4252" stroke-width="2"/>
-        <line x1="64" y1="42" x2="64" y2="92" stroke="#64748B" stroke-width="1.8" stroke-dasharray="3 4"/>
-        <path d="M51 47 L84 68 L69 72 L75 87 L67 90 L61 75 L51 84 Z" fill="#FFFFFF" stroke="#111317" stroke-width="3.2" stroke-linejoin="round"/>
-      </svg>
-      <h1>CrossMouse</h1>
-      <p class="tagline">
-        Share one mouse and keyboard seamlessly across Windows and macOS over your local network.
-        Written in pure C — tiny footprint, zero runtime bloat.
+
+  <!-- Navbar -->
+  <nav class="nav" aria-label="Primary">
+    <div class="container nav-inner">
+      <a class="brand" href="#">
+        <svg width="28" height="28" viewBox="0 0 128 128" aria-hidden="true">
+          <rect width="128" height="128" rx="28" fill="#14171E"/>
+          <rect x="2" y="2" width="124" height="124" rx="26" fill="none" stroke="#282E3A" stroke-width="2"/>
+          <rect x="16" y="26" width="43" height="66" rx="8" fill="#1E232C" stroke="#3B4252" stroke-width="2.5"/>
+          <rect x="69" y="42" width="43" height="58" rx="8" fill="#1E232C" stroke="#3B4252" stroke-width="2.5"/>
+          <line x1="64" y1="42" x2="64" y2="92" stroke="#64748B" stroke-width="2" stroke-dasharray="3 4"/>
+          <path d="M51 47 L84 68 L69 72 L75 87 L67 90 L61 75 L51 84 Z" fill="#FFFFFF" stroke="#111317" stroke-width="3.2" stroke-linejoin="round"/>
+        </svg>
+        <span>CrossMouse</span>
+      </a>
+      <div class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#compare">Why CrossMouse</a>
+        <a href="#download">Download</a>
+        <a href="#faq">FAQ</a>
+      </div>
+      <a class="nav-cta" href="https://github.com/ldiadam/crossmouse" target="_blank" rel="noopener">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.47.11-3.06 0 0 .97-.31 3.18 1.18a11.1 11.1 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.77.11 3.06.74.81 1.19 1.84 1.19 3.1 0 4.42-2.69 5.39-5.25 5.68.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+        <span id="nav-ver">v1.3.1</span>
+      </a>
+    </div>
+  </nav>
+
+  <main class="container">
+
+    <!-- Hero -->
+    <header class="hero">
+      <div class="pill">
+        <span class="pill-dot" aria-hidden="true"></span>
+        <span>Free &amp; Open Source &middot; Pure C11 &middot; Zero Dependencies</span>
+      </div>
+      <h1><span>One mouse. Every screen.<br />Zero bloat.</span></h1>
+      <p class="hero-sub">
+        Control your Windows PC and Mac with a single mouse, keyboard, and clipboard over your local network—in a native app smaller than a single JPEG.
       </p>
-      <div class="cta">
-        <a class="btn btn-primary" href="https://github.com/ldiadam/crossmouse/releases/latest">Download Latest Release</a>
-        <a class="btn" href="https://github.com/ldiadam/crossmouse">View on GitHub</a>
+      <div class="hero-actions">
+        <a id="primary-dl" class="btn btn-primary" href="#download">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span id="primary-dl-label">Download Free</span>
+        </a>
+        <a class="btn" href="https://github.com/ldiadam/crossmouse" target="_blank" rel="noopener">
+          View Source on GitHub
+        </a>
+      </div>
+      <div class="hero-note">Windows 10/11 (x64) &middot; macOS (Apple Silicon &amp; Intel) &middot; No account required</div>
+
+      <div class="showcase-wrap">
+        <img src="showcase.jpg" alt="CrossMouse native macOS interface showing Screen Arrangement with two displays and live connection status" width="1408" height="768" />
       </div>
     </header>
 
-    <div style="margin: 0.5rem 0 2.25rem; text-align: center;">
-      <img src="showcase.jpg" alt="CrossMouse Hero Showcase" style="width: 100%; border-radius: 12px; border: 1px solid var(--border); box-shadow: 0 14px 40px rgba(0,0,0,0.45); display: block;" />
+    <!-- Metrics -->
+    <div class="metrics" aria-label="Performance highlights">
+      <div class="metric">
+        <div class="metric-val green">~200 KB</div>
+        <div class="metric-lbl">macOS .app bundle</div>
+      </div>
+      <div class="metric">
+        <div class="metric-val green">~1.6 MB</div>
+        <div class="metric-lbl">Idle RAM footprint</div>
+      </div>
+      <div class="metric">
+        <div class="metric-val">Up to 4</div>
+        <div class="metric-lbl">Simultaneous Clients</div>
+      </div>
+      <div class="metric">
+        <div class="metric-val">0 deps</div>
+        <div class="metric-lbl">Pure C11 Win32 &amp; Cocoa</div>
+      </div>
     </div>
 
-    <section class="grid">
-      <div class="card">
-        <h3>Ultra-Lightweight</h3>
-        <p>Native Win32 and Cocoa binaries (~100 KB) with no Electron, JVM, or heavy background runtimes.</p>
+    <!-- Features -->
+    <section id="features">
+      <div class="sec-head">
+        <div class="sec-kicker">Built for speed</div>
+        <h2>Everything you need. Nothing you don&rsquo;t.</h2>
+        <p>Engineered from scratch in C11 using native OS APIs so cursor movement feels indistinguishable from a wired mouse.</p>
       </div>
-      <div class="card">
-        <h3>Windows &amp; macOS</h3>
-        <p>Move your cursor smoothly across screen edges between Windows and macOS with automatic LAN discovery.</p>
-      </div>
-      <div class="card">
-        <h3>Clipboard Sync</h3>
-        <p>Copy text on one machine and paste it directly on the other over the same local connection.</p>
-      </div>
-      <div class="card">
-        <h3>Portable or Service</h3>
-        <p>Run portable on Windows or install as a background Windows Service for UAC and lock-screen support.</p>
+
+      <div class="bento">
+        <article class="feat">
+          <div class="feat-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="9" height="14" rx="2"/><rect x="13" y="8" width="9" height="12" rx="2"/></svg>
+          </div>
+          <h3>Visual Screen Adjuster</h3>
+          <p>Drag screens around your Master display just like Windows or macOS Display Settings. Auto-scales from each client&rsquo;s real resolution and updates live.</p>
+        </article>
+
+        <article class="feat">
+          <div class="feat-icon green">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>
+          </div>
+          <h3>1 Master &rarr; 4 Clients</h3>
+          <p>Use either your Mac or Windows PC as Master to control up to 4 Client machines at once—each remembers its saved position by IP.</p>
+        </article>
+
+        <article class="feat">
+          <div class="feat-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          </div>
+          <h3>Windows UAC &amp; Lock Screen</h3>
+          <p>Run portable with zero install, or install the optional Windows Service so your mouse and keyboard work over Task Manager, UAC prompts, and the Lock Screen.</p>
+        </article>
+
+        <article class="feat">
+          <div class="feat-icon green">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          </div>
+          <h3>Instant Clipboard Sync</h3>
+          <p>Copy text on your Mac and paste it straight onto Windows (or vice versa) the moment your cursor crosses the screen edge.</p>
+        </article>
+
+        <article class="feat">
+          <div class="feat-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+          </div>
+          <h3>Zero-Config LAN Discovery</h3>
+          <p>Clients discover the Master automatically over UDP broadcast—plus manual IP entry if your router or VPN blocks broadcasts, with Wi-Fi QoS priority.</p>
+        </article>
+
+        <article class="feat">
+          <div class="feat-icon green">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </div>
+          <h3>Built-in OTA &amp; Sleep Recovery</h3>
+          <p>Checks GitHub Releases with changelogs for 1-click updates, and automatically recovers your cursor after lid sleep or Wi-Fi switches.</p>
+        </article>
       </div>
     </section>
 
-    <section class="card" style="margin-bottom: 2rem;">
-      <h3 style="margin-bottom: 0.75rem;">macOS Setup &amp; Permissions</h3>
-      <ol style="padding-left: 1.25rem; color: var(--muted); font-size: 0.92rem;">
-        <li style="margin-bottom: 0.4rem;"><strong>First Launch:</strong> Drag <code>CrossMouse.app</code> to <strong>Applications</strong>, then <strong>Right-click &rarr; Open</strong> (or use <strong>System Settings &rarr; Privacy &amp; Security &rarr; Open Anyway</strong>).</li>
-        <li style="margin-bottom: 0.4rem;"><strong>Accessibility:</strong> Open <strong>System Settings &rarr; Privacy &amp; Security &rarr; Accessibility</strong>, click <strong>+</strong>, add <code>CrossMouse.app</code>, toggle it <strong>ON</strong>, then quit and reopen CrossMouse.</li>
-        <li><strong>Updating / Uninstalling:</strong> If you replace <code>CrossMouse.app</code>, remove (<strong>-</strong>) and re-add (<strong>+</strong>) it in Accessibility. macOS keeps permissions after deleting an app until removed manually.</li>
-      </ol>
+    <!-- Comparison -->
+    <section id="compare">
+      <div class="sec-head">
+        <div class="sec-kicker">Why CrossMouse</div>
+        <h2>Skip the 100 MB software KVM bloat.</h2>
+        <p>Most mouse-sharing tools bundle Qt, Electron, or heavy background suites. CrossMouse is pure C11.</p>
+      </div>
+
+      <div class="compare-wrap">
+        <table class="compare">
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th class="hl">CrossMouse</th>
+              <th>Synergy / Barrier / Input Leap</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>App Size</td>
+              <td class="hl">~200 KB (macOS) / ~445 KB (Win)</td>
+              <td class="dim">50 – 150+ MB</td>
+            </tr>
+            <tr>
+              <td>Idle RAM Usage</td>
+              <td class="hl">~1.6 MB</td>
+              <td class="dim">60 – 180 MB</td>
+            </tr>
+            <tr>
+              <td>External Dependencies</td>
+              <td class="hl">None (Pure C11 + Win32 / Cocoa)</td>
+              <td class="dim">Qt / OpenSSL / Runtime frameworks</td>
+            </tr>
+            <tr>
+              <td>Windows Portable Mode</td>
+              <td class="hl">Single .exe + optional 1-click Service</td>
+              <td class="dim">Full installer required</td>
+            </tr>
+            <tr>
+              <td>Price</td>
+              <td class="hl">100% Free &amp; Open Source</td>
+              <td class="dim">Paid license or unmaintained forks</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </section>
 
-    <footer>
-      Open-source software &middot; <a href="https://github.com/ldiadam/crossmouse">github.com/ldiadam/crossmouse</a>
-    </footer>
-  </div>
+    <!-- 3-Step Setup -->
+    <section>
+      <div class="sec-head">
+        <div class="sec-kicker">Quick start</div>
+        <h2>Up and running in 30 seconds.</h2>
+      </div>
+      <div class="steps">
+        <div class="step">
+          <span class="step-num">01</span>
+          <h3>Open on both machines</h3>
+          <p>Run CrossMouse on your Windows PC and Mac on the same Wi-Fi or Ethernet network.</p>
+        </div>
+        <div class="step">
+          <span class="step-num">02</span>
+          <h3>Pick Master &amp; drag screens</h3>
+          <p>Select <strong>Master</strong> on the machine with your mouse/keyboard and drag Screen 2 to match your desk.</p>
+        </div>
+        <div class="step">
+          <span class="step-num">03</span>
+          <h3>Glide across seamlessly</h3>
+          <p>Move your cursor past the edge to control the other machine—with automatic clipboard sync.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Downloads -->
+    <section id="download">
+      <div class="sec-head">
+        <div class="sec-kicker">Download</div>
+        <h2>Choose your platform.</h2>
+        <p>Direct downloads from the latest GitHub Release. Free forever.</p>
+      </div>
+
+      <div class="dl-grid">
+        <div class="dl-card featured">
+          <div>
+            <span class="dl-tag">Windows &middot; Recommended</span>
+            <h3>Windows Installer</h3>
+            <p>Installs <code>CrossMouseService</code> (runs as SYSTEM) so mouse &amp; keyboard work over UAC prompts, Task Manager, and the Lock Screen.</p>
+          </div>
+          <a class="btn btn-primary" href="https://github.com/ldiadam/crossmouse/releases/latest/download/CrossMouse-Setup.exe">
+            Download Setup (.exe)
+          </a>
+        </div>
+
+        <div class="dl-card">
+          <div>
+            <span class="dl-tag muted">Windows &middot; Zero Install</span>
+            <h3>Windows Portable</h3>
+            <p>Single ~445 KB standalone executable. Double-click to run anywhere—you can also install the background service from inside the app.</p>
+          </div>
+          <a class="btn" href="https://github.com/ldiadam/crossmouse/releases/latest/download/crossmouse-windows-x64.exe">
+            Download Portable (.exe)
+          </a>
+        </div>
+
+        <div class="dl-card">
+          <div>
+            <span class="dl-tag muted">macOS &middot; Native Cocoa</span>
+            <h3>macOS App</h3>
+            <p>Lightweight ~200 KB native Menu Bar app with Screen Arrangement UI, clipboard sync, and built-in update checker.</p>
+          </div>
+          <a class="btn" href="https://github.com/ldiadam/crossmouse/releases/latest/download/CrossMouse-macOS.dmg">
+            Download macOS (.dmg)
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section id="faq">
+      <div class="sec-head">
+        <div class="sec-kicker">Setup &amp; FAQ</div>
+        <h2>Good to know before first launch.</h2>
+      </div>
+
+      <div class="faq-list">
+        <details class="faq" open>
+          <summary>How do I set up macOS permissions (Accessibility)?</summary>
+          <div class="faq-body">
+            <ol>
+              <li>Drag <code>CrossMouse.app</code> into <strong>Applications</strong>.</li>
+              <li><strong>First launch (unsigned app):</strong> Right-click <code>CrossMouse.app</code> &rarr; <strong>Open</strong> (or open <strong>System Settings &rarr; Privacy &amp; Security &rarr; Open Anyway</strong>).</li>
+              <li>Open <strong>System Settings &rarr; Privacy &amp; Security &rarr; Accessibility</strong> (and <strong>Input Monitoring</strong> when acting as Master), click <code>+</code>, add <code>CrossMouse.app</code>, toggle it <strong>ON</strong>, then quit and reopen CrossMouse.</li>
+              <li>When updating to a newer version on macOS, remove (<code>-</code>) and re-add (<code>+</code>) it in Accessibility so macOS trusts the updated binary.</li>
+            </ol>
+          </div>
+        </details>
+
+        <details class="faq">
+          <summary>Why does Windows SmartScreen show a warning?</summary>
+          <div class="faq-body">
+            CrossMouse is free, open-source, and not yet signed with a paid Authenticode certificate. On the SmartScreen popup, click <strong>More info &rarr; Run anyway</strong> (or inspect the full C11 source code and compile it yourself with <code>make</code>).
+          </div>
+        </details>
+
+        <details class="faq">
+          <summary>Is there a panic hotkey to force focus back to Master?</summary>
+          <div class="faq-body">
+            Yes—press <code>Ctrl + Alt + Shift + Esc</code> on Windows or <code>Ctrl + Option + Shift + Esc</code> on macOS anytime to immediately restore your cursor and keyboard to the Master machine.
+          </div>
+        </details>
+      </div>
+    </section>
+
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>CrossMouse &middot; Pure C11 open-source LAN KVM</div>
+      <div class="footer-links">
+        <a href="https://github.com/ldiadam/crossmouse" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/ldiadam/crossmouse/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/ldiadam/crossmouse/issues" target="_blank" rel="noopener">Issues</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var ua = navigator.userAgent || "";
+      var btn = document.getElementById("primary-dl");
+      var lbl = document.getElementById("primary-dl-label");
+      if (btn && lbl) {
+        if (/Mac|Macintosh/i.test(ua)) {
+          btn.href = "https://github.com/ldiadam/crossmouse/releases/latest/download/CrossMouse-macOS.dmg";
+          lbl.textContent = "Download for macOS (.dmg)";
+        } else if (/Windows/i.test(ua)) {
+          btn.href = "https://github.com/ldiadam/crossmouse/releases/latest/download/CrossMouse-Setup.exe";
+          lbl.textContent = "Download for Windows";
+        }
+      }
+      fetch("https://api.github.com/repos/ldiadam/crossmouse/releases/latest")
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (d && d.tag_name) {
+            var el = document.getElementById("nav-ver");
+            if (el) el.textContent = d.tag_name;
+          }
+        })
+        .catch(function () {});
+    })();
+  </script>
 </body>
 </html>
