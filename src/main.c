@@ -23,6 +23,7 @@ static void print_usage(const char *prog) {
         "  --offset <-100..100>           Edge alignment offset %% from center (default: 0)\n"
         "  --scale <50..200>              Client relative display scale %% (default: 100)\n"
         "  --port <port>                  TCP/UDP port (default: %d)\n"
+        "  --max-file-mb <mb>             Max clipboard file size in MB (default: 100, 0=off)\n"
         "  --secret <psk>                 Pre-shared key (default: crossmouse)\n"
         "  --swap-cmd-ctrl                Swap Ctrl and Win/Cmd keys\n"
         "  --test-ping                    Run handshake + heartbeat test and exit\n"
@@ -57,6 +58,9 @@ static bool parse_args(int argc, char **argv, cm_config_t *cfg, bool *want_help)
             }
         } else if (strcmp(argv[i], "--port") == 0 && i + 1 < argc) {
             cfg->port = (uint16_t)atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--max-file-mb") == 0 && i + 1 < argc) {
+            int mb = atoi(argv[++i]);
+            if (mb >= 0 && mb <= CM_FILE_ABS_MAX_MB) cfg->max_file_mb = mb;
         } else if (strcmp(argv[i], "--edge") == 0 && i + 1 < argc) {
             cfg->edge = parse_edge(argv[++i]);
         } else if (strcmp(argv[i], "--offset") == 0 && i + 1 < argc) {

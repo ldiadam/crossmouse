@@ -1,11 +1,16 @@
 #ifdef _WIN32
 
 #include "platform.h"
+#include "app.h"
 #include "keymap.h"
+#include "service_win.h"
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <windows.h>
+#include <shellapi.h>
+#include <shlobj.h>
 
 #define WM_APP_RETURN_FOCUS (WM_APP + 1)
 
@@ -245,6 +250,137 @@ static void win_set_clipboard_utf8(const char *text) {
     }
 }
 
+static char g_win_last_file[1024] = { 0 };
+static uint64_t g_win_last_fsize = 0;
+static uint64_t g_win_last_fmtime = 0;
+
+static void win_get_file_cache_dir(char *out, size_t out_len) {
+    if (cm_config_is_service_mode()) {
+        char base[480];
+        if (cm_service_get_data_dir(base, sizeof(base))) {
+            cm_service_ensure_data_dir();
+            snprintf(out, out_len, "%s\\Files", base);
+            wchar_t wdir[512];
+            MultiByteToWideChar(CP_UTF8, 0, out, -1, wdir, 512);
+            CreateDirectoryW(wdir, NULL);
+            return;
+        }
+    }
+    const char *tmp = getenv("TEMP");
+    if (!tmp || !tmp[0]) tmp = getenv("TMP");
+    if (!tmp || !tmp[0]) tmp = ".";
+    snprintf(out, out_len, "%s\\CrossMouseFiles", tmp);
+    wchar_t wdir[512];
+    MultiByteToWideChar(CP_UTF8, 0, out, -1, wdir, 512);
+    CreateDirectoryW(wdir, NULL);
+}
+
+static bool win_try_send_clipboard_file(cm_socket_t sock) {
+    int max_mb = cm_app_get_max_file_mb();
+    if (max_mb <= 0) return false;
+
+    if (!OpenClipboard(NULL)) return false;
+    HDROP hdrop = (HDROP)GetClipboardData(CF_HDROP);
+    wchar_t wpath[1024] = { 0 };
+    bool got = false;
+    if (hdrop && DragQueryFileW(hdrop, 0xFFFFFFFF, NULL, 0) >= 1) {
+        if (DragQueryFileW(hdrop, 0, wpath, 1024) > 0) {
+            got = true;
+        }
+    }
+    CloseClipboard();
+    if (!got) return false;
+
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (!GetFileAttributesExW(wpath, GetFileExInfoStandard, &fad)) return false;
+    if (fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return false;
+
+    uint64_t fsize = ((uint64_t)fad.nFileSizeHigh << 32) | (uint64_t)fad.nFileSizeLow;
+    uint64_t fmtime = ((uint64_t)fad.ftLastWriteTime.dwHighDateTime << 32) |
+                      (uint64_t)fad.ftLastWriteTime.dwLowDateTime;
+    uint64_t max_bytes = (uint64_t)max_mb * 1024ULL * 1024ULL;
+    if (fsize == 0 || fsize > max_bytes) {
+        if (fsize > max_bytes) {
+            printf("[file] Skipped file (%.1f MB > %d MB limit)\n",
+                   (double)fsize / (1024.0 * 1024.0), max_mb);
+            fflush(stdout);
+        }
+        return false;
+    }
+
+    char path_utf8[1024];
+    if (WideCharToMultiByte(CP_UTF8, 0, wpath, -1, path_utf8, sizeof(path_utf8), NULL, NULL) <= 0) {
+        return false;
+    }
+
+    if (strcmp(path_utf8, g_win_last_file) == 0 &&
+        fsize == g_win_last_fsize &&
+        fmtime == g_win_last_fmtime) {
+        return true; /* Already synced this exact file */
+    }
+
+    const char *base = strrchr(path_utf8, '\\');
+    base = base ? (base + 1) : path_utf8;
+
+    snprintf(g_win_last_file, sizeof(g_win_last_file), "%s", path_utf8);
+    g_win_last_fsize = fsize;
+    g_win_last_fmtime = fmtime;
+
+    return cm_send_clipboard_file_async(sock, path_utf8, base, (uint32_t)fsize);
+}
+
+static void win_set_clipboard_file(const char *path_utf8) {
+    if (!path_utf8 || !path_utf8[0]) return;
+    wchar_t wpath[1024];
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, path_utf8, -1, wpath, 1024);
+    if (wlen <= 1) return;
+
+    /* Record as last synced so we don't bounce it right back */
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    if (GetFileAttributesExW(wpath, GetFileExInfoStandard, &fad)) {
+        snprintf(g_win_last_file, sizeof(g_win_last_file), "%s", path_utf8);
+        g_win_last_fsize = ((uint64_t)fad.nFileSizeHigh << 32) | (uint64_t)fad.nFileSizeLow;
+        g_win_last_fmtime = ((uint64_t)fad.ftLastWriteTime.dwHighDateTime << 32) |
+                            (uint64_t)fad.ftLastWriteTime.dwLowDateTime;
+    }
+
+    /* DROPFILES header + path + double null terminator */
+    SIZE_T bytes = sizeof(DROPFILES) + ((SIZE_T)wlen + 1) * sizeof(wchar_t);
+    HGLOBAL hmem = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes);
+    if (!hmem) return;
+    DROPFILES *df = (DROPFILES *)GlobalLock(hmem);
+    if (!df) {
+        GlobalFree(hmem);
+        return;
+    }
+    df->pFiles = sizeof(DROPFILES);
+    df->fWide = TRUE;
+    memcpy((uint8_t *)df + sizeof(DROPFILES), wpath, (SIZE_T)wlen * sizeof(wchar_t));
+    GlobalUnlock(hmem);
+
+    if (OpenClipboard(NULL)) {
+        EmptyClipboard();
+        if (!SetClipboardData(CF_HDROP, hmem)) {
+            GlobalFree(hmem);
+        }
+        CloseClipboard();
+    } else {
+        GlobalFree(hmem);
+    }
+}
+
+static void win_sync_clipboard_to_peer(cm_socket_t sock) {
+    if (win_try_send_clipboard_file(sock)) {
+        return;
+    }
+    char *clip = NULL;
+    size_t clip_len = 0;
+    if (win_get_clipboard_utf8(&clip, &clip_len)) {
+        cm_send_clipboard(sock, clip, clip_len);
+        free(clip);
+    }
+}
+
 bool cm_platform_init(void) {
     SetProcessDPIAware();
     return true;
@@ -363,12 +499,7 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
                 };
                 cm_send_event(sock, &ret);
 
-                char *clip = NULL;
-                size_t clip_len = 0;
-                if (win_get_clipboard_utf8(&clip, &clip_len)) {
-                    cm_send_clipboard(sock, clip, clip_len);
-                    free(clip);
-                }
+                win_sync_clipboard_to_peer(sock);
             }
             break;
         }
@@ -436,6 +567,18 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
                 if (cm_recv_clipboard(sock, (uint32_t)evt->x, &clip) && clip) {
                     win_set_clipboard_utf8(clip);
                     free(clip);
+                }
+            }
+            break;
+        }
+        case CM_EVT_CLIPBOARD_FILE: {
+            if (evt->code > 0 && evt->x > 0) {
+                char cache_dir[512];
+                char saved_path[1024];
+                win_get_file_cache_dir(cache_dir, sizeof(cache_dir));
+                if (cm_recv_clipboard_file(sock, evt->code, (uint32_t)evt->x,
+                                           cache_dir, saved_path, sizeof(saved_path))) {
+                    win_set_clipboard_file(saved_path);
                 }
             }
             break;
@@ -605,12 +748,7 @@ static LRESULT CALLBACK low_level_mouse_proc(int nCode, WPARAM wParam, LPARAM lP
                     return CallNextHookEx(g_master.mouse_hook, nCode, wParam, lParam);
                 }
 
-                char *clip = NULL;
-                size_t clip_len = 0;
-                if (win_get_clipboard_utf8(&clip, &clip_len)) {
-                    cm_send_clipboard(sock, clip, clip_len);
-                    free(clip);
-                }
+                win_sync_clipboard_to_peer(sock);
 
                 printf("[master] Focus -> Client #%d\n", slot + 2);
                 fflush(stdout);
@@ -762,6 +900,14 @@ static DWORD WINAPI master_client_recv_thread(LPVOID arg) {
             if (cm_recv_clipboard(sock, (uint32_t)evt.x, &clip) && clip) {
                 win_set_clipboard_utf8(clip);
                 free(clip);
+            }
+        } else if (evt.type == CM_EVT_CLIPBOARD_FILE && evt.code > 0 && evt.x > 0) {
+            char cache_dir[512];
+            char saved_path[1024];
+            win_get_file_cache_dir(cache_dir, sizeof(cache_dir));
+            if (cm_recv_clipboard_file(sock, evt.code, (uint32_t)evt.x,
+                                       cache_dir, saved_path, sizeof(saved_path))) {
+                win_set_clipboard_file(saved_path);
             }
         }
     }

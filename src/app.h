@@ -29,6 +29,7 @@ typedef struct {
     int edge_offset;   /* -100..100 */
     int client_scale;  /* 50..200 (default 100 = true resolution ratio) */
     uint16_t port;
+    int max_file_mb;   /* max file clipboard size in MB (default 100, 0 = disabled) */
     bool swap_cmd_ctrl;
     bool test_ping;
     char peer_host[128];
@@ -55,6 +56,8 @@ void cm_app_on_sleep_wake(void);
 void cm_app_update_client_layout(int slot, cm_edge_t edge, int edge_offset);
 int cm_app_get_clients(cm_client_info_t out[CM_MAX_CLIENTS]);
 void cm_app_get_status(char *buf, size_t len);
+void cm_app_set_transfer_status(const char *status);
+int  cm_app_get_max_file_mb(void);
 bool cm_app_is_running(void);
 bool cm_app_get_log_path(char *buf, size_t len);
 

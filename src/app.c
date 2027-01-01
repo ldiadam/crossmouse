@@ -34,6 +34,7 @@ static struct {
     cm_socket_t active_sock;
     char lan_ip[64];
     char status[256];
+    char transfer_status[160];
 #ifdef _WIN32
     CRITICAL_SECTION status_lock;
     HANDLE worker;
@@ -85,8 +86,33 @@ static void set_status(const char *fmt, const char *arg) {
     unlock_status();
 }
 
+void cm_app_set_transfer_status(const char *status) {
+    lock_status();
+    if (status && status[0]) {
+        snprintf(g_app.transfer_status, sizeof(g_app.transfer_status), "%s", status);
+    } else {
+        g_app.transfer_status[0] = '\0';
+    }
+    unlock_status();
+}
+
+int cm_app_get_max_file_mb(void) {
+    int mb = g_app.cfg.max_file_mb;
+    if (mb < 0) return 0;
+    if (mb > CM_FILE_ABS_MAX_MB) return CM_FILE_ABS_MAX_MB;
+    return mb;
+}
+
 void cm_app_get_status(char *buf, size_t len) {
     if (!buf || len == 0) return;
+
+    lock_status();
+    if (g_app.transfer_status[0]) {
+        snprintf(buf, len, "%s", g_app.transfer_status);
+        unlock_status();
+        return;
+    }
+    unlock_status();
 
     if (atomic_load(&g_app.running) && atomic_load(&g_app.master_listening)) {
         cm_client_info_t clients[CM_MAX_CLIENTS];
@@ -156,6 +182,7 @@ void cm_config_defaults(cm_config_t *cfg) {
     cfg->edge_offset = 0;
     cfg->client_scale = 100;
     cfg->port = CM_DEFAULT_PORT;
+    cfg->max_file_mb = CM_FILE_DEFAULT_MAX_MB;
     cfg->swap_cmd_ctrl = false;
     cfg->test_ping = false;
     snprintf(cfg->peer_host, sizeof(cfg->peer_host), "auto");
@@ -264,6 +291,9 @@ void cm_config_load(cm_config_t *cfg) {
         } else if (strcmp(k, "port") == 0) {
             int p = atoi(v);
             if (p > 0 && p <= 65535) cfg->port = (uint16_t)p;
+        } else if (strcmp(k, "max_file_mb") == 0) {
+            int mb = atoi(v);
+            if (mb >= 0 && mb <= CM_FILE_ABS_MAX_MB) cfg->max_file_mb = mb;
         } else if (strcmp(k, "swap_cmd_ctrl") == 0) {
             cfg->swap_cmd_ctrl = (atoi(v) != 0);
         } else if (strcmp(k, "peer_host") == 0 && v[0]) {
@@ -298,6 +328,7 @@ void cm_config_save(const cm_config_t *cfg) {
     fprintf(fp, "edge_offset=%d\n", cm_layout_clamp_i(cfg->edge_offset, -100, 100));
     fprintf(fp, "client_scale=%d\n", cm_layout_clamp_i(cfg->client_scale > 0 ? cfg->client_scale : 100, 50, 200));
     fprintf(fp, "port=%u\n", (unsigned)cfg->port);
+    fprintf(fp, "max_file_mb=%d\n", cfg->max_file_mb);
     fprintf(fp, "swap_cmd_ctrl=%d\n", cfg->swap_cmd_ctrl ? 1 : 0);
     fprintf(fp, "peer_host=%s\n", cfg->peer_host[0] ? cfg->peer_host : "auto");
     fprintf(fp, "secret=%s\n", cfg->secret[0] ? cfg->secret : "crossmouse");

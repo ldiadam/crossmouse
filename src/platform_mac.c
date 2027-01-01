@@ -1,6 +1,7 @@
 #ifdef __APPLE__
 
 #include "platform.h"
+#include "app.h"
 #include "keymap.h"
 
 #include <ApplicationServices/ApplicationServices.h>
@@ -9,6 +10,11 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+extern bool cm_mac_get_clipboard_file(char *out_path, size_t out_len);
+extern void cm_mac_set_clipboard_file(const char *path_utf8);
 
 typedef struct {
     cm_key_t cm;
@@ -170,6 +176,76 @@ static void mac_set_clipboard_utf8(const char *text) {
         fwrite(text, 1, len, fp);
     }
     pclose(fp);
+}
+
+static char g_mac_last_file[1024] = { 0 };
+static uint64_t g_mac_last_fsize = 0;
+static int64_t g_mac_last_fmtime = 0;
+
+static void mac_get_file_cache_dir(char *out, size_t out_len) {
+    snprintf(out, out_len, "/tmp/crossmouse_files");
+    mkdir(out, 0755);
+}
+
+static bool mac_try_send_clipboard_file(cm_socket_t sock) {
+    int max_mb = cm_app_get_max_file_mb();
+    if (max_mb <= 0) return false;
+
+    char path[1024] = { 0 };
+    if (!cm_mac_get_clipboard_file(path, sizeof(path))) return false;
+
+    struct stat st;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return false;
+
+    uint64_t fsize = (uint64_t)st.st_size;
+    int64_t fmtime = (int64_t)st.st_mtime;
+    uint64_t max_bytes = (uint64_t)max_mb * 1024ULL * 1024ULL;
+    if (fsize == 0 || fsize > max_bytes) {
+        if (fsize > max_bytes) {
+            printf("[file] Skipped file (%.1f MB > %d MB limit)\n",
+                   (double)fsize / (1024.0 * 1024.0), max_mb);
+            fflush(stdout);
+        }
+        return false;
+    }
+
+    if (strcmp(path, g_mac_last_file) == 0 &&
+        fsize == g_mac_last_fsize &&
+        fmtime == g_mac_last_fmtime) {
+        return true; /* Already synced this exact file */
+    }
+
+    const char *base = strrchr(path, '/');
+    base = base ? (base + 1) : path;
+
+    snprintf(g_mac_last_file, sizeof(g_mac_last_file), "%s", path);
+    g_mac_last_fsize = fsize;
+    g_mac_last_fmtime = fmtime;
+
+    return cm_send_clipboard_file_async(sock, path, base, (uint32_t)fsize);
+}
+
+static void mac_set_clipboard_file_and_track(const char *path) {
+    if (!path || !path[0]) return;
+    struct stat st;
+    if (stat(path, &st) == 0) {
+        snprintf(g_mac_last_file, sizeof(g_mac_last_file), "%s", path);
+        g_mac_last_fsize = (uint64_t)st.st_size;
+        g_mac_last_fmtime = (int64_t)st.st_mtime;
+    }
+    cm_mac_set_clipboard_file(path);
+}
+
+static void mac_sync_clipboard_to_peer(cm_socket_t sock) {
+    if (mac_try_send_clipboard_file(sock)) {
+        return;
+    }
+    char *clip = NULL;
+    size_t clip_len = 0;
+    if (mac_get_clipboard_utf8(&clip, &clip_len)) {
+        cm_send_clipboard(sock, clip, clip_len);
+        free(clip);
+    }
 }
 
 static void mac_request_permissions(void) {
@@ -399,12 +475,7 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
                 };
                 cm_send_event(sock, &ret);
 
-                char *clip = NULL;
-                size_t clip_len = 0;
-                if (mac_get_clipboard_utf8(&clip, &clip_len)) {
-                    cm_send_clipboard(sock, clip, clip_len);
-                    free(clip);
-                }
+                mac_sync_clipboard_to_peer(sock);
             }
             break;
         }
@@ -493,6 +564,18 @@ void cm_platform_inject_event(cm_socket_t sock, const cm_event_t *evt) {
                 if (cm_recv_clipboard(sock, (uint32_t)evt->x, &clip) && clip) {
                     mac_set_clipboard_utf8(clip);
                     free(clip);
+                }
+            }
+            break;
+        }
+        case CM_EVT_CLIPBOARD_FILE: {
+            if (evt->code > 0 && evt->x > 0) {
+                char cache_dir[256];
+                char saved_path[1024];
+                mac_get_file_cache_dir(cache_dir, sizeof(cache_dir));
+                if (cm_recv_clipboard_file(sock, evt->code, (uint32_t)evt->x,
+                                           cache_dir, saved_path, sizeof(saved_path))) {
+                    mac_set_clipboard_file_and_track(saved_path);
                 }
             }
             break;
@@ -657,12 +740,7 @@ static CGEventRef mac_event_tap_cb(CGEventTapProxy proxy, CGEventType type, CGEv
                     return event;
                 }
 
-                char *clip = NULL;
-                size_t clip_len = 0;
-                if (mac_get_clipboard_utf8(&clip, &clip_len)) {
-                    cm_send_clipboard(sock, clip, clip_len);
-                    free(clip);
-                }
+                mac_sync_clipboard_to_peer(sock);
 
                 printf("[master] Focus -> Client #%d\n", slot + 2);
                 fflush(stdout);
@@ -862,6 +940,14 @@ static void *master_client_recv_thread(void *arg) {
             if (cm_recv_clipboard(sock, (uint32_t)evt.x, &clip) && clip) {
                 mac_set_clipboard_utf8(clip);
                 free(clip);
+            }
+        } else if (evt.type == CM_EVT_CLIPBOARD_FILE && evt.code > 0 && evt.x > 0) {
+            char cache_dir[256];
+            char saved_path[1024];
+            mac_get_file_cache_dir(cache_dir, sizeof(cache_dir));
+            if (cm_recv_clipboard_file(sock, evt.code, (uint32_t)evt.x,
+                                       cache_dir, saved_path, sizeof(saved_path))) {
+                mac_set_clipboard_file_and_track(saved_path);
             }
         }
     }

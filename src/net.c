@@ -1,6 +1,8 @@
 #include "net.h"
+#include "app.h"
 #include "crypto.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +30,7 @@ typedef struct {
     bool in_use;
     cm_socket_t sock;
     cm_crypto_ctx_t ctx;
+    atomic_bool tx_streaming;
 #ifdef _WIN32
     CRITICAL_SECTION tx_lock;
     CRITICAL_SECTION rx_lock;
@@ -353,6 +356,10 @@ bool cm_send_event(cm_socket_t sock, const cm_event_t *evt) {
     cm_sock_crypto_t *slot = crypto_slot_find(sock);
     if (!slot || !slot->ctx.enabled) {
         return cm_tcp_send_all(sock, plain, sizeof(plain));
+    }
+    /* Avoid stalling OS mouse hook while a file is streaming on a background thread */
+    if (evt->type == CM_EVT_MOUSE_MOVE && atomic_load(&slot->tx_streaming)) {
+        return true;
     }
 
     uint8_t frame[CM_PACKET_SIZE + CM_MAC_LEN];
@@ -699,6 +706,269 @@ bool cm_recv_clipboard(cm_socket_t sock, uint32_t len, char **out_text) {
         free(buf);
     }
     return true;
+}
+
+/* ---------------- Encrypted Chunked File Transfer ---------------- */
+
+static FILE *open_utf8_file(const char *path_utf8, const char *mode) {
+#ifdef _WIN32
+    wchar_t wpath[1024];
+    wchar_t wmode[8];
+    if (MultiByteToWideChar(CP_UTF8, 0, path_utf8, -1, wpath, 1024) <= 0) return NULL;
+    if (MultiByteToWideChar(CP_UTF8, 0, mode, -1, wmode, 8) <= 0) return NULL;
+    return _wfopen(wpath, wmode);
+#else
+    return fopen(path_utf8, mode);
+#endif
+}
+
+static void sanitize_filename(const char *in, size_t in_len, char *out, size_t out_len) {
+    if (!out || out_len < 2) return;
+    /* Take basename after last '/' or '\\' */
+    size_t start = 0;
+    for (size_t i = 0; i < in_len; i++) {
+        if (in[i] == '/' || in[i] == '\\') start = i + 1;
+    }
+    size_t j = 0;
+    for (size_t i = start; i < in_len && j + 1 < out_len; i++) {
+        unsigned char c = (unsigned char)in[i];
+        if (c < 0x20 || c == '/' || c == '\\' || c == ':' || c == '*' ||
+            c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+            out[j++] = '_';
+        } else {
+            out[j++] = (char)c;
+        }
+    }
+    out[j] = '\0';
+    if (j == 0 || strcmp(out, ".") == 0 || strcmp(out, "..") == 0) {
+        snprintf(out, out_len, "crossmouse_file.bin");
+    }
+}
+
+typedef struct {
+    cm_socket_t sock;
+    char full_path[1024];
+    char filename[256];
+    uint32_t file_size;
+} file_send_ctx_t;
+
+#ifdef _WIN32
+static DWORD WINAPI file_send_thread(LPVOID arg) {
+#else
+static void *file_send_thread(void *arg) {
+#endif
+    file_send_ctx_t *ctx = (file_send_ctx_t *)arg;
+    cm_sock_crypto_t *slot = crypto_slot_find(ctx->sock);
+    if (!slot || !slot->ctx.enabled) {
+        free(ctx);
+        return 0;
+    }
+
+    FILE *fp = open_utf8_file(ctx->full_path, "rb");
+    if (!fp) {
+        free(ctx);
+        return 0;
+    }
+
+    uint8_t *plain = (uint8_t *)malloc(CM_FILE_CHUNK_SIZE);
+    uint8_t *cipher = (uint8_t *)malloc(CM_FILE_CHUNK_SIZE + CM_MAC_LEN);
+    if (!plain || !cipher) {
+        free(plain);
+        free(cipher);
+        fclose(fp);
+        free(ctx);
+        return 0;
+    }
+
+    uint16_t name_len = (uint16_t)strlen(ctx->filename);
+    if (name_len == 0) name_len = 1;
+    if (name_len > 255) name_len = 255;
+
+    cm_event_t evt = {
+        .type = CM_EVT_CLIPBOARD_FILE,
+        .code = name_len,
+        .x = (int32_t)ctx->file_size
+    };
+    uint8_t evt_plain[CM_PACKET_SIZE];
+    uint8_t evt_frame[CM_PACKET_SIZE + CM_MAC_LEN];
+    cm_event_encode(&evt, evt_plain);
+
+    uint8_t name_frame[256 + CM_MAC_LEN];
+
+    printf("[file] Sending %s (%.1f MB)...\n",
+           ctx->filename, (double)ctx->file_size / (1024.0 * 1024.0));
+    fflush(stdout);
+
+    slot_lock_tx(slot);
+    atomic_store(&slot->tx_streaming, true);
+
+    bool ok = cm_crypto_seal(&slot->ctx, evt_plain, CM_PACKET_SIZE, evt_frame, evt_frame + CM_PACKET_SIZE) &&
+              cm_tcp_send_all(ctx->sock, evt_frame, sizeof(evt_frame)) &&
+              cm_crypto_seal(&slot->ctx, (const uint8_t *)ctx->filename, name_len, name_frame, name_frame + name_len) &&
+              cm_tcp_send_all(ctx->sock, name_frame, (size_t)name_len + CM_MAC_LEN);
+
+    uint32_t sent = 0;
+    int last_pct = -1;
+    while (ok && sent < ctx->file_size) {
+        uint32_t want = ctx->file_size - sent;
+        if (want > CM_FILE_CHUNK_SIZE) want = CM_FILE_CHUNK_SIZE;
+        size_t got = fread(plain, 1, want, fp);
+        if (got != want) {
+            ok = false;
+            break;
+        }
+        ok = cm_crypto_seal(&slot->ctx, plain, want, cipher, cipher + want) &&
+             cm_tcp_send_all(ctx->sock, cipher, (size_t)want + CM_MAC_LEN);
+        sent += want;
+
+        int pct = (ctx->file_size > 0) ? (int)(((uint64_t)sent * 100) / ctx->file_size) : 100;
+        if (pct >= last_pct + 5 || pct == 100) {
+            last_pct = pct;
+            char st[160];
+            snprintf(st, sizeof(st), "Sending %.48s (%d%%)", ctx->filename, pct);
+            cm_app_set_transfer_status(st);
+        }
+    }
+
+    atomic_store(&slot->tx_streaming, false);
+    slot_unlock_tx(slot);
+    cm_app_set_transfer_status(NULL);
+
+    if (ok) {
+        printf("[file] Sent %s\n", ctx->filename);
+    } else {
+        fprintf(stderr, "[file] Failed to send %s\n", ctx->filename);
+    }
+    fflush(stdout);
+
+    free(plain);
+    free(cipher);
+    fclose(fp);
+    free(ctx);
+    return 0;
+}
+
+bool cm_send_clipboard_file_async(cm_socket_t sock, const char *full_path_utf8,
+                                  const char *filename_utf8, uint32_t file_size) {
+    int max_mb = cm_app_get_max_file_mb();
+    if (max_mb <= 0 || !full_path_utf8 || !filename_utf8 || file_size == 0) return false;
+    uint64_t max_bytes = (uint64_t)max_mb * 1024ULL * 1024ULL;
+    if ((uint64_t)file_size > max_bytes) return false;
+
+    cm_sock_crypto_t *slot = crypto_slot_find(sock);
+    if (!slot || !slot->ctx.enabled || atomic_load(&slot->tx_streaming)) return false;
+
+    file_send_ctx_t *ctx = (file_send_ctx_t *)calloc(1, sizeof(file_send_ctx_t));
+    if (!ctx) return false;
+    ctx->sock = sock;
+    ctx->file_size = file_size;
+    snprintf(ctx->full_path, sizeof(ctx->full_path), "%s", full_path_utf8);
+    sanitize_filename(filename_utf8, strlen(filename_utf8), ctx->filename, sizeof(ctx->filename));
+
+#ifdef _WIN32
+    HANDLE h = CreateThread(NULL, 0, file_send_thread, ctx, 0, NULL);
+    if (h) {
+        CloseHandle(h);
+        return true;
+    }
+#else
+    pthread_t tid;
+    if (pthread_create(&tid, NULL, file_send_thread, ctx) == 0) {
+        pthread_detach(tid);
+        return true;
+    }
+#endif
+    free(ctx);
+    return false;
+}
+
+bool cm_recv_clipboard_file(cm_socket_t sock, uint16_t name_len, uint32_t file_size,
+                            const char *cache_dir_utf8,
+                            char *out_saved_path_utf8, size_t out_len) {
+    if (out_saved_path_utf8 && out_len > 0) out_saved_path_utf8[0] = '\0';
+    cm_sock_crypto_t *slot = crypto_slot_find(sock);
+    if (!slot || !slot->ctx.enabled || name_len == 0 || name_len > 255) return false;
+
+    uint64_t abs_max = (uint64_t)CM_FILE_ABS_MAX_MB * 1024ULL * 1024ULL;
+    if ((uint64_t)file_size > abs_max) return false;
+
+    uint8_t name_cipher[256 + CM_MAC_LEN];
+    char raw_name[256];
+    slot_lock_rx(slot);
+    bool ok = cm_tcp_recv_all(sock, name_cipher, (size_t)name_len + CM_MAC_LEN) &&
+              cm_crypto_open(&slot->ctx, name_cipher, name_len, name_cipher + name_len, (uint8_t *)raw_name);
+    if (!ok) {
+        slot_unlock_rx(slot);
+        return false;
+    }
+    raw_name[name_len] = '\0';
+
+    char safe_name[256];
+    sanitize_filename(raw_name, name_len, safe_name, sizeof(safe_name));
+
+    char dest_path[1024];
+#ifdef _WIN32
+    snprintf(dest_path, sizeof(dest_path), "%s\\%s", cache_dir_utf8, safe_name);
+#else
+    snprintf(dest_path, sizeof(dest_path), "%s/%s", cache_dir_utf8, safe_name);
+#endif
+
+    FILE *fp = open_utf8_file(dest_path, "wb");
+    uint8_t *cipher = (uint8_t *)malloc(CM_FILE_CHUNK_SIZE + CM_MAC_LEN);
+    uint8_t *plain = (uint8_t *)malloc(CM_FILE_CHUNK_SIZE);
+    if (!cipher || !plain) {
+        if (fp) fclose(fp);
+        free(cipher);
+        free(plain);
+        slot_unlock_rx(slot);
+        return false;
+    }
+
+    printf("[file] Receiving %s (%.1f MB)...\n",
+           safe_name, (double)file_size / (1024.0 * 1024.0));
+    fflush(stdout);
+
+    uint32_t recvd = 0;
+    int last_pct = -1;
+    while (ok && recvd < file_size) {
+        uint32_t want = file_size - recvd;
+        if (want > CM_FILE_CHUNK_SIZE) want = CM_FILE_CHUNK_SIZE;
+        ok = cm_tcp_recv_all(sock, cipher, (size_t)want + CM_MAC_LEN) &&
+             cm_crypto_open(&slot->ctx, cipher, want, cipher + want, plain);
+        if (ok && fp) {
+            if (fwrite(plain, 1, want, fp) != want) {
+                fclose(fp);
+                fp = NULL;
+            }
+        }
+        recvd += want;
+
+        int pct = (file_size > 0) ? (int)(((uint64_t)recvd * 100) / file_size) : 100;
+        if (pct >= last_pct + 5 || pct == 100) {
+            last_pct = pct;
+            char st[160];
+            snprintf(st, sizeof(st), "Receiving %.48s (%d%%)", safe_name, pct);
+            cm_app_set_transfer_status(st);
+        }
+    }
+
+    slot_unlock_rx(slot);
+    cm_app_set_transfer_status(NULL);
+    free(cipher);
+    free(plain);
+
+    if (fp) {
+        fclose(fp);
+        if (ok) {
+            printf("[file] Received %s -> ready to paste\n", safe_name);
+            fflush(stdout);
+            if (out_saved_path_utf8 && out_len > 0) {
+                snprintf(out_saved_path_utf8, out_len, "%s", dest_path);
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 #ifdef _WIN32

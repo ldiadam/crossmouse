@@ -539,7 +539,7 @@
       </div>
       <h1><span>One mouse. Both machines.<br />Encrypted &amp; instant.</span></h1>
       <p class="hero-sub">
-        Glide smoothly between your Mac and Windows PC with one mouse, keyboard, and text clipboard over your LAN—protected with OS-native AES-256 encryption and built natively so it never stutters or gets in your way.
+        Glide smoothly between your Mac and Windows PC with one mouse, keyboard, and encrypted text &amp; file clipboard over your LAN—built natively so it never stutters or gets in your way.
       </p>
       <div class="hero-actions">
         <a id="primary-dl" class="btn btn-primary" href="#download">
@@ -591,7 +591,7 @@
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
           </div>
           <h3>OS-Native AES-256 Encryption</h3>
-          <p>Every keystroke, mouse event, and clipboard transfer is encrypted with AES-256-CTR + HMAC-SHA256 using Windows CNG and Apple CommonCrypto—with mutual PSK auth and fresh per-session keys.</p>
+          <p>Every keystroke, mouse event, and clipboard transfer is encrypted with AES-256-CTR + HMAC-SHA256 (Windows CNG &amp; Apple CommonCrypto) with fresh per-session CSPRNG nonces, 64-bit replay protection, and optional custom passphrase via config/CLI.</p>
         </article>
 
         <article class="feat">
@@ -614,8 +614,8 @@
           <div class="feat-icon">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
           </div>
-          <h3>Encrypted Text Clipboard Sync</h3>
-          <p>Copy UTF-8 text on your Mac and paste it straight onto Windows (or vice versa) the moment your cursor crosses the screen edge.</p>
+          <h3>Encrypted Text &amp; File Copy-Paste</h3>
+          <p>Copy UTF-8 text or files (up to 100 MB, configurable) on your Mac and hit <code>Ctrl+V</code> on Windows—or vice versa—streamed in 64 KB encrypted chunks with live progress.</p>
         </article>
 
         <article class="feat">
@@ -630,8 +630,8 @@
           <div class="feat-icon">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
           </div>
-          <h3>Built-in OTA &amp; Sleep Recovery</h3>
-          <p>Checks GitHub Releases with changelogs for 1-click updates, and automatically restores your cursor and drops stale sockets after lid sleep or Wi-Fi changes.</p>
+          <h3>Built-in Updates &amp; Sleep Recovery</h3>
+          <p>Checks GitHub Releases with changelogs (1-click OTA on Windows, DMG download on macOS), and automatically restores your cursor and drops stale sockets after lid sleep or Wi-Fi changes.</p>
         </article>
       </div>
     </section>
@@ -666,8 +666,8 @@
             </tr>
             <tr>
               <td>Clipboard</td>
-              <td class="hl">UTF-8 plain text</td>
-              <td class="dim">No image or drag-and-drop file transfer yet</td>
+              <td class="hl">UTF-8 text &amp; files (up to 100 MB)</td>
+              <td class="dim">Encrypted 64 KB chunked copy-paste (Cmd+C &rarr; Ctrl+V); no mid-air drag-and-drop or rich image clipboard yet</td>
             </tr>
             <tr>
               <td>Verifiable Builds</td>

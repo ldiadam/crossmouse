@@ -12,6 +12,9 @@
 #define CM_CLIENT_NAME_LEN 32
 #define CM_SECRET_MAX 32
 #define CM_CLIPBOARD_MAX (1024 * 1024)
+#define CM_FILE_DEFAULT_MAX_MB 100
+#define CM_FILE_ABS_MAX_MB 512
+#define CM_FILE_CHUNK_SIZE 65536
 #define CM_DISCOVER_MAGIC "CMOUSE_DISCOVER_V1"
 #define CM_DISCOVER_REPLY "CMOUSE_HERE_V1"
 
@@ -24,7 +27,8 @@ typedef enum {
     CM_EVT_FOCUS = 5,        /* code = edge (1=left,2=right,3=top,4=bottom), x = enter(1)/leave(0), y = norm_pos(0..65535) */
     CM_EVT_HEARTBEAT = 6,
     CM_EVT_CLIPBOARD = 7,    /* x = utf8 payload byte length (followed by payload bytes) */
-    CM_EVT_SCREEN_INFO = 8   /* x = screen width, y = screen height */
+    CM_EVT_SCREEN_INFO = 8,  /* x = screen width, y = screen height */
+    CM_EVT_CLIPBOARD_FILE = 9 /* code = filename len (1..255), x = file size in bytes */
 } cm_event_type_t;
 
 typedef enum {

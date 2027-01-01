@@ -39,7 +39,7 @@
 | **Visual Screen Adjuster** | Drag-and-drop display arrangement canvas that auto-scales each client by its real resolution and aligns height/position live. |
 | **Ultra-Lightweight Native UI** | Pure Win32 &amp; Cocoa (~1.6 MB RAM) with System Tray (Windows) and Menu Bar (macOS) integration. |
 | **LAN Auto-Discovery** | Client finds Master automatically via UDP broadcast—or connect directly by IP if your router/VPN blocks broadcasts. |
-| **Encrypted Text Clipboard Sync** | Plain UTF-8 text syncs automatically whenever your cursor crosses between screens. |
+| **Encrypted Text &amp; File Clipboard** | Copy-paste UTF-8 text or files (up to 100 MB, configurable via `--max-file-mb`) across Windows &amp; macOS—streamed in 64 KB AES-256 chunks with live progress and smart deduplication. |
 | **Cross-OS Key Mapping** | Optional **Swap Ctrl ↔ Cmd** and automatic stuck-modifier release on screen switch. |
 | **Auto-Update &amp; Changelog** | Checks GitHub Releases automatically (or via **Check for Updates...** in Tray / Menu Bar) with 1-click OTA updates and release notes. |
 | **Sleep / Wake &amp; Panic Hotkey** | Automatically recovers cursor &amp; drops stale sockets after lid sleep or Wi-Fi changes; press `Ctrl + Alt + Shift + Esc` (Win) or `Ctrl + Option + Shift + Esc` (Mac) to force focus back anytime. |
@@ -140,6 +140,7 @@ Run headless from a terminal without the GUI window:
 | `--offset <-100..100>` | Alignment offset % along the shared edge from center (default: `0`). |
 | `--scale <50..200>` | Client relative display scale % (default: `100`). |
 | `--port <port>` | TCP/UDP port (default: `24800`). |
+| `--max-file-mb <mb>` | Max clipboard file transfer size in MB (default: `100`, `0` to disable). |
 | `--secret <psk>` | Pre-shared key for LAN authentication (default: `crossmouse`). |
 | `--swap-cmd-ctrl` | Swap `Ctrl` and `Cmd/Win` modifiers between macOS and Windows. |
 | `--test-ping` | Run a quick handshake + heartbeat loopback test and exit. |

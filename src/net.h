@@ -32,6 +32,11 @@ bool cm_send_event(cm_socket_t sock, const cm_event_t *evt);
 bool cm_recv_event(cm_socket_t sock, cm_event_t *evt);
 bool cm_send_clipboard(cm_socket_t sock, const char *text, size_t len);
 bool cm_recv_clipboard(cm_socket_t sock, uint32_t len, char **out_text);
+bool cm_send_clipboard_file_async(cm_socket_t sock, const char *full_path_utf8,
+                                  const char *filename_utf8, uint32_t file_size);
+bool cm_recv_clipboard_file(cm_socket_t sock, uint16_t name_len, uint32_t file_size,
+                            const char *cache_dir_utf8,
+                            char *out_saved_path_utf8, size_t out_len);
 
 void cm_discover_responder_start(uint16_t port);
 bool cm_discover_master(uint16_t port, char *out_ip, size_t out_ip_len, uint32_t timeout_ms);

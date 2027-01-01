@@ -544,6 +544,8 @@ static void mac_build_canvas_scene(CGFloat canvas_w, CGFloat canvas_h, mac_canva
     NSColor *dotColor = [NSColor secondaryLabelColor];
     if (strstr(buf, "Connected")) {
         dotColor = [NSColor systemGreenColor];
+    } else if (strstr(buf, "Sending") || strstr(buf, "Receiving")) {
+        dotColor = [NSColor systemBlueColor];
     } else if (strstr(buf, "Waiting") || strstr(buf, "Searching") ||
                strstr(buf, "Connecting") || strstr(buf, "Update") || strstr(buf, "Wrong")) {
         dotColor = [NSColor systemOrangeColor];
@@ -875,6 +877,37 @@ int cm_ui_run(cm_config_t *initial_cfg) {
         [app run];
     }
     return 0;
+}
+
+bool cm_mac_get_clipboard_file(char *out_path, size_t out_len) {
+    if (!out_path || out_len == 0) return false;
+    out_path[0] = '\0';
+    @autoreleasepool {
+        NSPasteboard *pb = [NSPasteboard generalPasteboard];
+        NSDictionary *opts = @{ NSPasteboardURLReadingFileURLsOnlyKey: @YES };
+        NSArray *urls = [pb readObjectsForClasses:@[[NSURL class]] options:opts];
+        if (urls && urls.count > 0) {
+            NSURL *url = urls[0];
+            if ([url isKindOfClass:[NSURL class]] && url.isFileURL && url.path.length > 0) {
+                snprintf(out_path, out_len, "%s", url.path.UTF8String);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void cm_mac_set_clipboard_file(const char *path_utf8) {
+    if (!path_utf8 || !path_utf8[0]) return;
+    @autoreleasepool {
+        NSString *path = [NSString stringWithUTF8String:path_utf8];
+        if (!path) return;
+        NSURL *url = [NSURL fileURLWithPath:path];
+        if (!url) return;
+        NSPasteboard *pb = [NSPasteboard generalPasteboard];
+        [pb clearContents];
+        [pb writeObjects:@[url]];
+    }
 }
 
 #endif /* __APPLE__ */
