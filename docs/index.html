@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CrossMouse — One Mouse. Every Screen. Zero Bloat.</title>
-  <meta name="description" content="Ultra-lightweight pure C11 mouse, keyboard, and clipboard sharing between Windows and macOS over LAN. ~200 KB app, ~1.6 MB RAM, drag-and-drop screen adjuster, Windows UAC support." />
+  <title>CrossMouse — Encrypted Mouse &amp; Keyboard Sharing for Windows &amp; macOS</title>
+  <meta name="description" content="Fast, native, AES-256 encrypted mouse, keyboard, and clipboard sharing between Windows and macOS over LAN. Drag-and-drop screen adjuster, Windows UAC support, ~1.6 MB RAM." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='28' fill='%23111317'/%3E%3Crect x='16' y='26' width='43' height='66' rx='8' fill='%231E232C' stroke='%233B4252' stroke-width='2'/%3E%3Crect x='69' y='42' width='43' height='58' rx='8' fill='%231E232C' stroke='%233B4252' stroke-width='2'/%3E%3Cline x1='64' y1='42' x2='64' y2='92' stroke='%2364748B' stroke-width='1.8' stroke-dasharray='3 4'/%3E%3Cpath d='M51 47 L84 68 L69 72 L75 87 L67 90 L61 75 L51 84 Z' fill='%23FFFFFF' stroke='%23111317' stroke-width='3.2' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -518,7 +518,7 @@
       </a>
       <div class="nav-links">
         <a href="#features">Features</a>
-        <a href="#compare">Why CrossMouse</a>
+        <a href="#tradeoffs">Trade-offs</a>
         <a href="#download">Download</a>
         <a href="#faq">FAQ</a>
       </div>
@@ -535,11 +535,11 @@
     <header class="hero">
       <div class="pill">
         <span class="pill-dot" aria-hidden="true"></span>
-        <span>Free &amp; Open Source &middot; Pure C11 &middot; Zero Dependencies</span>
+        <span>Free &amp; Open Source &middot; AES-256 Encrypted &middot; Windows &amp; macOS</span>
       </div>
-      <h1><span>One mouse. Every screen.<br />Zero bloat.</span></h1>
+      <h1><span>One mouse. Both machines.<br />Encrypted &amp; instant.</span></h1>
       <p class="hero-sub">
-        Control your Windows PC and Mac with a single mouse, keyboard, and clipboard over your local network—in a native app smaller than a single JPEG.
+        Glide smoothly between your Mac and Windows PC with one mouse, keyboard, and text clipboard over your LAN—protected with OS-native AES-256 encryption and built natively so it never stutters or gets in your way.
       </p>
       <div class="hero-actions">
         <a id="primary-dl" class="btn btn-primary" href="#download">
@@ -558,22 +558,22 @@
     </header>
 
     <!-- Metrics -->
-    <div class="metrics" aria-label="Performance highlights">
+    <div class="metrics" aria-label="Key highlights">
       <div class="metric">
-        <div class="metric-val green">~200 KB</div>
-        <div class="metric-lbl">macOS .app bundle</div>
-      </div>
-      <div class="metric">
-        <div class="metric-val green">~1.6 MB</div>
-        <div class="metric-lbl">Idle RAM footprint</div>
+        <div class="metric-val green">AES-256</div>
+        <div class="metric-lbl">Encrypted + HMAC-SHA256</div>
       </div>
       <div class="metric">
         <div class="metric-val">Up to 4</div>
         <div class="metric-lbl">Simultaneous Clients</div>
       </div>
       <div class="metric">
-        <div class="metric-val">0 deps</div>
-        <div class="metric-lbl">Pure C11 Win32 &amp; Cocoa</div>
+        <div class="metric-val green">~1.6 MB</div>
+        <div class="metric-lbl">Idle RAM footprint</div>
+      </div>
+      <div class="metric">
+        <div class="metric-val">~200 KB</div>
+        <div class="metric-lbl">Native macOS app</div>
       </div>
     </div>
 
@@ -587,23 +587,23 @@
 
       <div class="bento">
         <article class="feat">
+          <div class="feat-icon green">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          </div>
+          <h3>OS-Native AES-256 Encryption</h3>
+          <p>Every keystroke, mouse event, and clipboard transfer is encrypted with AES-256-CTR + HMAC-SHA256 using Windows CNG and Apple CommonCrypto—with mutual PSK auth and fresh per-session keys.</p>
+        </article>
+
+        <article class="feat">
           <div class="feat-icon">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="9" height="14" rx="2"/><rect x="13" y="8" width="9" height="12" rx="2"/></svg>
           </div>
           <h3>Visual Screen Adjuster</h3>
-          <p>Drag screens around your Master display just like Windows or macOS Display Settings. Auto-scales from each client&rsquo;s real resolution and updates live.</p>
+          <p>Drag screens around your Master display just like Windows or macOS Display Settings. Auto-scales from each client&rsquo;s real resolution and saves layout by machine hostname so DHCP IP changes don&rsquo;t reset it.</p>
         </article>
 
         <article class="feat">
           <div class="feat-icon green">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>
-          </div>
-          <h3>1 Master &rarr; 4 Clients</h3>
-          <p>Use either your Mac or Windows PC as Master to control up to 4 Client machines at once—each remembers its saved position by IP.</p>
-        </article>
-
-        <article class="feat">
-          <div class="feat-icon">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
           </div>
           <h3>Windows UAC &amp; Lock Screen</h3>
@@ -611,73 +611,73 @@
         </article>
 
         <article class="feat">
-          <div class="feat-icon green">
+          <div class="feat-icon">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
           </div>
-          <h3>Instant Clipboard Sync</h3>
-          <p>Copy text on your Mac and paste it straight onto Windows (or vice versa) the moment your cursor crosses the screen edge.</p>
+          <h3>Encrypted Text Clipboard Sync</h3>
+          <p>Copy UTF-8 text on your Mac and paste it straight onto Windows (or vice versa) the moment your cursor crosses the screen edge.</p>
+        </article>
+
+        <article class="feat">
+          <div class="feat-icon green">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+          </div>
+          <h3>Multi-Client &amp; Auto-Discovery</h3>
+          <p>Control up to 4 Client machines from 1 Master. Clients find the Master automatically on LAN via UDP broadcast, with manual IP fallback when needed.</p>
         </article>
 
         <article class="feat">
           <div class="feat-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
-          </div>
-          <h3>Zero-Config LAN Discovery</h3>
-          <p>Clients discover the Master automatically over UDP broadcast—plus manual IP entry if your router or VPN blocks broadcasts, with Wi-Fi QoS priority.</p>
-        </article>
-
-        <article class="feat">
-          <div class="feat-icon green">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
           </div>
           <h3>Built-in OTA &amp; Sleep Recovery</h3>
-          <p>Checks GitHub Releases with changelogs for 1-click updates, and automatically recovers your cursor after lid sleep or Wi-Fi switches.</p>
+          <p>Checks GitHub Releases with changelogs for 1-click updates, and automatically restores your cursor and drops stale sockets after lid sleep or Wi-Fi changes.</p>
         </article>
       </div>
     </section>
 
-    <!-- Comparison -->
-    <section id="compare">
+    <!-- Honest Trade-offs -->
+    <section id="tradeoffs">
       <div class="sec-head">
-        <div class="sec-kicker">Why CrossMouse</div>
-        <h2>Skip the 100 MB software KVM bloat.</h2>
-        <p>Most mouse-sharing tools bundle Qt, Electron, or heavy background suites. CrossMouse is pure C11.</p>
+        <div class="sec-kicker">Honest trade-offs</div>
+        <h2>Focused by design. Upfront about limits.</h2>
+        <p>CrossMouse is intentionally small and focused on Mac + Windows desks. Here is what it does well—and where bigger tools like Deskflow or Input Leap might fit better.</p>
       </div>
 
       <div class="compare-wrap">
         <table class="compare">
           <thead>
             <tr>
-              <th>Metric</th>
+              <th>Capability</th>
               <th class="hl">CrossMouse</th>
-              <th>Synergy / Barrier / Input Leap</th>
+              <th>Notes</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>App Size</td>
-              <td class="hl">~200 KB (macOS) / ~445 KB (Win)</td>
-              <td class="dim">50 – 150+ MB</td>
+              <td>Encryption</td>
+              <td class="hl">AES-256-CTR + HMAC-SHA256</td>
+              <td class="dim">Uses OS-native Windows CNG &amp; Apple CommonCrypto; mutual PSK auth, unique session keys</td>
             </tr>
             <tr>
-              <td>Idle RAM Usage</td>
-              <td class="hl">~1.6 MB</td>
-              <td class="dim">60 – 180 MB</td>
+              <td>Platforms</td>
+              <td class="hl">Windows &amp; macOS</td>
+              <td class="dim">No Linux support yet — if you need Linux/Wayland, check out Deskflow or Input Leap</td>
             </tr>
             <tr>
-              <td>External Dependencies</td>
-              <td class="hl">None (Pure C11 + Win32 / Cocoa)</td>
-              <td class="dim">Qt / OpenSSL / Runtime frameworks</td>
+              <td>Clipboard</td>
+              <td class="hl">UTF-8 plain text</td>
+              <td class="dim">No image or drag-and-drop file transfer yet</td>
             </tr>
             <tr>
-              <td>Windows Portable Mode</td>
-              <td class="hl">Single .exe + optional 1-click Service</td>
-              <td class="dim">Full installer required</td>
+              <td>Code Signing</td>
+              <td class="hl">Unsigned open-source</td>
+              <td class="dim">Free solo OSS project — requires 1-time SmartScreen / macOS Accessibility approval (or build from source)</td>
             </tr>
             <tr>
-              <td>Price</td>
-              <td class="hl">100% Free &amp; Open Source</td>
-              <td class="dim">Paid license or unmaintained forks</td>
+              <td>Footprint</td>
+              <td class="hl">~200–450 KB &middot; ~1.6 MB RAM</td>
+              <td class="dim">Native Win32 &amp; Cocoa binaries with optional Windows Service for UAC &amp; Lock Screen</td>
             </tr>
           </tbody>
         </table>

@@ -5,8 +5,8 @@
 <h1 align="center">CrossMouse</h1>
 
 <p align="center">
-  <strong>Share one mouse &amp; keyboard across Windows and macOS over your local network.</strong><br>
-  Pure C11 &bull; ~200 KB app &bull; ~1.6 MB RAM &bull; Zero external dependencies
+  <strong>Share one mouse, keyboard &amp; text clipboard across Windows and macOS over LAN.</strong><br>
+  AES-256 Encrypted &bull; Native Win32 &amp; Cocoa &bull; ~200 KB macOS app &bull; ~1.6 MB RAM
 </p>
 
 <p align="center">
@@ -34,13 +34,13 @@
 
 | | |
 | :--- | :--- |
-| **Symmetric Master / Client** | Use either your **Mac** or **Windows PC** as Master to control **up to 4 Client computers** at once. |
+| **OS-Native AES-256 Encryption** | All keystrokes, mouse events, and clipboard data are encrypted with **AES-256-CTR + HMAC-SHA256** (Windows CNG / Apple CommonCrypto) with mutual PSK auth and fresh per-session keys. |
+| **Symmetric Master / Client** | Use either your **Mac** or **Windows PC** as Master to control **up to 4 Client computers** at once—each remembers its layout by machine hostname (survives DHCP IP changes). |
 | **Visual Screen Adjuster** | Drag-and-drop display arrangement canvas that auto-scales each client by its real resolution and aligns height/position live. |
-| **Ultra-Lightweight Native UI** | Pure Win32 &amp; Cocoa (~100 KB binary, ~1.6 MB RAM) with System Tray (Windows) and Menu Bar (macOS) integration. |
+| **Ultra-Lightweight Native UI** | Pure Win32 &amp; Cocoa (~1.6 MB RAM) with System Tray (Windows) and Menu Bar (macOS) integration. |
 | **LAN Auto-Discovery** | Client finds Master automatically via UDP broadcast—or connect directly by IP if your router/VPN blocks broadcasts. |
-| **Clipboard Sync** | Plain UTF-8 text syncs automatically whenever your cursor crosses between screens. |
+| **Encrypted Text Clipboard Sync** | Plain UTF-8 text syncs automatically whenever your cursor crosses between screens. |
 | **Cross-OS Key Mapping** | Optional **Swap Ctrl ↔ Cmd** and automatic stuck-modifier release on screen switch. |
-| **Low-Latency Wi-Fi QoS** | Sets `TCP_NODELAY` and `IP_TOS` priority so cursor movement stays smooth even under heavy Wi-Fi traffic. |
 | **Auto-Update &amp; Changelog** | Checks GitHub Releases automatically (or via **Check for Updates...** in Tray / Menu Bar) with 1-click OTA updates and release notes. |
 | **Sleep / Wake &amp; Panic Hotkey** | Automatically recovers cursor &amp; drops stale sockets after lid sleep or Wi-Fi changes; press `Ctrl + Alt + Shift + Esc` (Win) or `Ctrl + Option + Shift + Esc` (Mac) to force focus back anytime. |
 

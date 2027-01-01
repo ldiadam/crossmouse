@@ -1,4 +1,5 @@
 #include "net.h"
+#include "crypto.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,147 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
+
+/* ---------------- Per-Socket Encrypted Transport Table ---------------- */
+
+#define CM_CRYPTO_SLOTS 8
+
+typedef struct {
+    bool in_use;
+    cm_socket_t sock;
+    cm_crypto_ctx_t ctx;
+#ifdef _WIN32
+    CRITICAL_SECTION tx_lock;
+    CRITICAL_SECTION rx_lock;
+    bool locks_init;
+#else
+    pthread_mutex_t tx_lock;
+    pthread_mutex_t rx_lock;
+    bool locks_init;
+#endif
+} cm_sock_crypto_t;
+
+static cm_sock_crypto_t g_crypto_slots[CM_CRYPTO_SLOTS];
+#ifdef _WIN32
+static CRITICAL_SECTION g_crypto_tbl_lock;
+static bool g_crypto_tbl_init = false;
+#else
+static pthread_mutex_t g_crypto_tbl_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
+static void crypto_tbl_lock(void) {
+#ifdef _WIN32
+    if (!g_crypto_tbl_init) {
+        InitializeCriticalSection(&g_crypto_tbl_lock);
+        g_crypto_tbl_init = true;
+    }
+    EnterCriticalSection(&g_crypto_tbl_lock);
+#else
+    pthread_mutex_lock(&g_crypto_tbl_lock);
+#endif
+}
+
+static void crypto_tbl_unlock(void) {
+#ifdef _WIN32
+    LeaveCriticalSection(&g_crypto_tbl_lock);
+#else
+    pthread_mutex_unlock(&g_crypto_tbl_lock);
+#endif
+}
+
+static cm_sock_crypto_t *crypto_slot_attach(cm_socket_t sock, const cm_crypto_ctx_t *ctx) {
+    crypto_tbl_lock();
+    cm_sock_crypto_t *slot = NULL;
+    for (int i = 0; i < CM_CRYPTO_SLOTS; i++) {
+        if (g_crypto_slots[i].in_use && g_crypto_slots[i].sock == sock) {
+            slot = &g_crypto_slots[i];
+            break;
+        }
+    }
+    if (!slot) {
+        for (int i = 0; i < CM_CRYPTO_SLOTS; i++) {
+            if (!g_crypto_slots[i].in_use) {
+                slot = &g_crypto_slots[i];
+                break;
+            }
+        }
+    }
+    if (slot) {
+        if (!slot->locks_init) {
+#ifdef _WIN32
+            InitializeCriticalSection(&slot->tx_lock);
+            InitializeCriticalSection(&slot->rx_lock);
+#else
+            pthread_mutex_init(&slot->tx_lock, NULL);
+            pthread_mutex_init(&slot->rx_lock, NULL);
+#endif
+            slot->locks_init = true;
+        }
+        slot->in_use = true;
+        slot->sock = sock;
+        slot->ctx = *ctx;
+    }
+    crypto_tbl_unlock();
+    return slot;
+}
+
+static cm_sock_crypto_t *crypto_slot_find(cm_socket_t sock) {
+    crypto_tbl_lock();
+    cm_sock_crypto_t *slot = NULL;
+    for (int i = 0; i < CM_CRYPTO_SLOTS; i++) {
+        if (g_crypto_slots[i].in_use && g_crypto_slots[i].sock == sock) {
+            slot = &g_crypto_slots[i];
+            break;
+        }
+    }
+    crypto_tbl_unlock();
+    return slot;
+}
+
+static void crypto_slot_detach(cm_socket_t sock) {
+    crypto_tbl_lock();
+    for (int i = 0; i < CM_CRYPTO_SLOTS; i++) {
+        if (g_crypto_slots[i].in_use && g_crypto_slots[i].sock == sock) {
+            g_crypto_slots[i].in_use = false;
+            g_crypto_slots[i].sock = CM_INVALID_SOCKET;
+            memset(&g_crypto_slots[i].ctx, 0, sizeof(g_crypto_slots[i].ctx));
+            break;
+        }
+    }
+    crypto_tbl_unlock();
+}
+
+static void slot_lock_tx(cm_sock_crypto_t *s) {
+#ifdef _WIN32
+    EnterCriticalSection(&s->tx_lock);
+#else
+    pthread_mutex_lock(&s->tx_lock);
+#endif
+}
+
+static void slot_unlock_tx(cm_sock_crypto_t *s) {
+#ifdef _WIN32
+    LeaveCriticalSection(&s->tx_lock);
+#else
+    pthread_mutex_unlock(&s->tx_lock);
+#endif
+}
+
+static void slot_lock_rx(cm_sock_crypto_t *s) {
+#ifdef _WIN32
+    EnterCriticalSection(&s->rx_lock);
+#else
+    pthread_mutex_lock(&s->rx_lock);
+#endif
+}
+
+static void slot_unlock_rx(cm_sock_crypto_t *s) {
+#ifdef _WIN32
+    LeaveCriticalSection(&s->rx_lock);
+#else
+    pthread_mutex_unlock(&s->rx_lock);
+#endif
+}
 
 static void set_tcp_nodelay(cm_socket_t sock) {
     int flag = 1;
@@ -162,6 +304,7 @@ void cm_tcp_close(cm_socket_t sock) {
     if (sock == CM_INVALID_SOCKET) {
         return;
     }
+    crypto_slot_detach(sock);
 #ifdef _WIN32
     closesocket(sock);
 #else
@@ -204,61 +347,191 @@ bool cm_tcp_recv_all(cm_socket_t sock, void *buf, size_t len) {
 }
 
 bool cm_send_event(cm_socket_t sock, const cm_event_t *evt) {
-    uint8_t buf[CM_PACKET_SIZE];
-    cm_event_encode(evt, buf);
-    return cm_tcp_send_all(sock, buf, sizeof(buf));
+    uint8_t plain[CM_PACKET_SIZE];
+    cm_event_encode(evt, plain);
+
+    cm_sock_crypto_t *slot = crypto_slot_find(sock);
+    if (!slot || !slot->ctx.enabled) {
+        return cm_tcp_send_all(sock, plain, sizeof(plain));
+    }
+
+    uint8_t frame[CM_PACKET_SIZE + CM_MAC_LEN];
+    slot_lock_tx(slot);
+    bool ok = cm_crypto_seal(&slot->ctx, plain, CM_PACKET_SIZE, frame, frame + CM_PACKET_SIZE) &&
+              cm_tcp_send_all(sock, frame, sizeof(frame));
+    slot_unlock_tx(slot);
+    return ok;
 }
 
 bool cm_recv_event(cm_socket_t sock, cm_event_t *evt) {
-    uint8_t buf[CM_PACKET_SIZE];
-    if (!cm_tcp_recv_all(sock, buf, sizeof(buf))) {
-        return false;
+    cm_sock_crypto_t *slot = crypto_slot_find(sock);
+    if (!slot || !slot->ctx.enabled) {
+        uint8_t buf[CM_PACKET_SIZE];
+        if (!cm_tcp_recv_all(sock, buf, sizeof(buf))) {
+            return false;
+        }
+        cm_event_decode(buf, evt);
+        return true;
     }
-    cm_event_decode(buf, evt);
+
+    uint8_t frame[CM_PACKET_SIZE + CM_MAC_LEN];
+    uint8_t plain[CM_PACKET_SIZE];
+    slot_lock_rx(slot);
+    bool ok = cm_tcp_recv_all(sock, frame, sizeof(frame)) &&
+              cm_crypto_open(&slot->ctx, frame, CM_PACKET_SIZE, frame + CM_PACKET_SIZE, plain);
+    slot_unlock_rx(slot);
+    if (!ok) return false;
+    cm_event_decode(plain, evt);
     return true;
 }
 
-static void build_handshake_packet(const char *secret, uint8_t out[CM_HANDSHAKE_SIZE]) {
-    memset(out, 0, CM_HANDSHAKE_SIZE);
-    memcpy(out, CM_MAGIC, CM_MAGIC_LEN);
-    if (secret) {
-        size_t slen = strlen(secret);
-        if (slen > CM_SECRET_MAX) {
-            slen = CM_SECRET_MAX;
-        }
-        memcpy(out + CM_MAGIC_LEN, secret, slen);
+static void get_sanitized_hostname(char out[CM_CLIENT_NAME_LEN]) {
+    memset(out, 0, CM_CLIENT_NAME_LEN);
+    char raw[128] = { 0 };
+    if (gethostname(raw, sizeof(raw) - 1) != 0) {
+        snprintf(out, CM_CLIENT_NAME_LEN, "client");
+        return;
     }
+    /* Strip .local suffix if present */
+    char *dot = strstr(raw, ".local");
+    if (dot && dot[6] == '\0') *dot = '\0';
+
+    size_t j = 0;
+    for (size_t i = 0; raw[i] && j + 1 < CM_CLIENT_NAME_LEN; i++) {
+        unsigned char c = (unsigned char)raw[i];
+        if (c >= 0x20 && c <= 0x7E && c != ',' && c != '|' && c != '=') {
+            out[j++] = (char)c;
+        }
+    }
+    out[j] = '\0';
+    if (j == 0) snprintf(out, CM_CLIENT_NAME_LEN, "client");
 }
 
-bool cm_handshake_server(cm_socket_t sock, const char *secret) {
-    uint8_t expected[CM_HANDSHAKE_SIZE];
-    uint8_t actual[CM_HANDSHAKE_SIZE];
-    build_handshake_packet(secret, expected);
+static bool compute_handshake_auth(const char *secret, const char *label,
+                                   const uint8_t c_nonce[CM_NONCE_LEN],
+                                   const uint8_t m_nonce[CM_NONCE_LEN],
+                                   const char client_name[CM_CLIENT_NAME_LEN],
+                                   uint8_t out[32]) {
+    const uint8_t *psk = (const uint8_t *)(secret && secret[0] ? secret : "crossmouse");
+    size_t psk_len = strlen((const char *)psk);
+    uint8_t msg[16 + CM_NONCE_LEN * 2 + CM_CLIENT_NAME_LEN];
+    size_t llen = strlen(label);
+    memcpy(msg, label, llen);
+    memcpy(msg + llen, c_nonce, CM_NONCE_LEN);
+    memcpy(msg + llen + CM_NONCE_LEN, m_nonce, CM_NONCE_LEN);
+    memcpy(msg + llen + CM_NONCE_LEN * 2, client_name, CM_CLIENT_NAME_LEN);
+    return cm_crypto_hmac_sha256(psk, psk_len, msg, llen + CM_NONCE_LEN * 2 + CM_CLIENT_NAME_LEN, out);
+}
 
-    if (!cm_tcp_recv_all(sock, actual, sizeof(actual))) {
+bool cm_handshake_server(cm_socket_t sock, const char *secret,
+                         char *out_client_name, size_t out_client_name_len) {
+    /* 1. Receive client hello: magic[8] + client_nonce[16] + client_name[32] = 56 bytes */
+    uint8_t hello[CM_MAGIC_LEN + CM_NONCE_LEN + CM_CLIENT_NAME_LEN];
+    if (!cm_tcp_recv_all(sock, hello, sizeof(hello))) {
+        return false;
+    }
+    if (memcmp(hello, CM_MAGIC, CM_MAGIC_LEN) != 0) {
         return false;
     }
 
-    uint8_t ack = (memcmp(expected, actual, sizeof(expected)) == 0) ? 1 : 0;
-    if (!cm_tcp_send_all(sock, &ack, 1)) {
+    const uint8_t *c_nonce = hello + CM_MAGIC_LEN;
+    char client_name[CM_CLIENT_NAME_LEN];
+    memcpy(client_name, hello + CM_MAGIC_LEN + CM_NONCE_LEN, CM_CLIENT_NAME_LEN);
+    client_name[CM_CLIENT_NAME_LEN - 1] = '\0';
+
+    /* 2. Generate master_nonce and send server auth: master_nonce[16] + server_auth[32] */
+    uint8_t m_nonce[CM_NONCE_LEN];
+    uint8_t srv_reply[CM_NONCE_LEN + 32];
+    if (!cm_crypto_random(m_nonce, CM_NONCE_LEN)) return false;
+    memcpy(srv_reply, m_nonce, CM_NONCE_LEN);
+    if (!compute_handshake_auth(secret, "CM2-AUTH-S", c_nonce, m_nonce, client_name, srv_reply + CM_NONCE_LEN)) {
         return false;
     }
-    return ack == 1;
+    if (!cm_tcp_send_all(sock, srv_reply, sizeof(srv_reply))) {
+        return false;
+    }
+
+    /* 3. Receive and verify client_auth[32] */
+    uint8_t c_auth[32], expected_c_auth[32];
+    if (!cm_tcp_recv_all(sock, c_auth, sizeof(c_auth))) {
+        return false;
+    }
+    if (!compute_handshake_auth(secret, "CM2-AUTH-C", c_nonce, m_nonce, client_name, expected_c_auth)) {
+        return false;
+    }
+    if (!cm_crypto_ct_equal(c_auth, expected_c_auth, 32)) {
+        return false;
+    }
+
+    /* 4. Derive and attach AES-256-CTR + HMAC-SHA256 session keys */
+    cm_crypto_ctx_t ctx;
+    if (!cm_crypto_derive_session(&ctx, secret, c_nonce, m_nonce, true)) {
+        return false;
+    }
+    if (!crypto_slot_attach(sock, &ctx)) {
+        return false;
+    }
+
+    if (out_client_name && out_client_name_len > 0) {
+        /* Sanitize received name */
+        size_t j = 0;
+        for (size_t i = 0; i < CM_CLIENT_NAME_LEN && client_name[i] && j + 1 < out_client_name_len; i++) {
+            unsigned char c = (unsigned char)client_name[i];
+            if (c >= 0x20 && c <= 0x7E && c != ',' && c != '|' && c != '=') {
+                out_client_name[j++] = (char)c;
+            }
+        }
+        out_client_name[j] = '\0';
+    }
+    return true;
 }
 
 bool cm_handshake_client(cm_socket_t sock, const char *secret) {
-    uint8_t pkt[CM_HANDSHAKE_SIZE];
-    build_handshake_packet(secret, pkt);
+    /* 1. Send client hello: magic[8] + client_nonce[16] + client_name[32] */
+    uint8_t c_nonce[CM_NONCE_LEN];
+    char client_name[CM_CLIENT_NAME_LEN];
+    if (!cm_crypto_random(c_nonce, CM_NONCE_LEN)) return false;
+    get_sanitized_hostname(client_name);
 
-    if (!cm_tcp_send_all(sock, pkt, sizeof(pkt))) {
+    uint8_t hello[CM_MAGIC_LEN + CM_NONCE_LEN + CM_CLIENT_NAME_LEN];
+    memcpy(hello, CM_MAGIC, CM_MAGIC_LEN);
+    memcpy(hello + CM_MAGIC_LEN, c_nonce, CM_NONCE_LEN);
+    memcpy(hello + CM_MAGIC_LEN + CM_NONCE_LEN, client_name, CM_CLIENT_NAME_LEN);
+    if (!cm_tcp_send_all(sock, hello, sizeof(hello))) {
         return false;
     }
 
-    uint8_t ack = 0;
-    if (!cm_tcp_recv_all(sock, &ack, 1)) {
+    /* 2. Receive and verify server_auth */
+    uint8_t srv_reply[CM_NONCE_LEN + 32];
+    if (!cm_tcp_recv_all(sock, srv_reply, sizeof(srv_reply))) {
         return false;
     }
-    return ack == 1;
+    const uint8_t *m_nonce = srv_reply;
+    const uint8_t *s_auth = srv_reply + CM_NONCE_LEN;
+
+    uint8_t expected_s_auth[32];
+    if (!compute_handshake_auth(secret, "CM2-AUTH-S", c_nonce, m_nonce, client_name, expected_s_auth)) {
+        return false;
+    }
+    if (!cm_crypto_ct_equal(s_auth, expected_s_auth, 32)) {
+        return false;
+    }
+
+    /* 3. Send client_auth[32] */
+    uint8_t c_auth[32];
+    if (!compute_handshake_auth(secret, "CM2-AUTH-C", c_nonce, m_nonce, client_name, c_auth)) {
+        return false;
+    }
+    if (!cm_tcp_send_all(sock, c_auth, sizeof(c_auth))) {
+        return false;
+    }
+
+    /* 4. Derive and attach AES-256-CTR + HMAC-SHA256 session keys */
+    cm_crypto_ctx_t ctx;
+    if (!cm_crypto_derive_session(&ctx, secret, c_nonce, m_nonce, false)) {
+        return false;
+    }
+    return crypto_slot_attach(sock, &ctx) != NULL;
 }
 
 void cm_sleep_ms(uint32_t ms) {
@@ -331,10 +604,28 @@ bool cm_send_clipboard(cm_socket_t sock, const char *text, size_t len) {
         .type = CM_EVT_CLIPBOARD,
         .x = (int32_t)len
     };
-    if (!cm_send_event(sock, &evt)) {
-        return false;
+    cm_sock_crypto_t *slot = crypto_slot_find(sock);
+    if (!slot || !slot->ctx.enabled) {
+        if (!cm_send_event(sock, &evt)) return false;
+        return cm_tcp_send_all(sock, text, len);
     }
-    return cm_tcp_send_all(sock, text, len);
+
+    uint8_t *cipher = (uint8_t *)malloc(len + CM_MAC_LEN);
+    if (!cipher) return false;
+
+    uint8_t evt_plain[CM_PACKET_SIZE];
+    uint8_t evt_frame[CM_PACKET_SIZE + CM_MAC_LEN];
+    cm_event_encode(&evt, evt_plain);
+
+    slot_lock_tx(slot);
+    bool ok = cm_crypto_seal(&slot->ctx, evt_plain, CM_PACKET_SIZE, evt_frame, evt_frame + CM_PACKET_SIZE) &&
+              cm_tcp_send_all(sock, evt_frame, sizeof(evt_frame)) &&
+              cm_crypto_seal(&slot->ctx, (const uint8_t *)text, len, cipher, cipher + len) &&
+              cm_tcp_send_all(sock, cipher, len + CM_MAC_LEN);
+    slot_unlock_tx(slot);
+
+    free(cipher);
+    return ok;
 }
 
 bool cm_recv_clipboard(cm_socket_t sock, uint32_t len, char **out_text) {
@@ -344,10 +635,12 @@ bool cm_recv_clipboard(cm_socket_t sock, uint32_t len, char **out_text) {
     if (len == 0) {
         return true;
     }
+    cm_sock_crypto_t *slot = crypto_slot_find(sock);
+    bool enc = (slot && slot->ctx.enabled);
+
     if (len > CM_CLIPBOARD_MAX) {
-        /* Drain oversized payload to keep stream aligned */
         char drain[1024];
-        uint32_t rem = len;
+        uint32_t rem = len + (enc ? CM_MAC_LEN : 0);
         while (rem > 0) {
             uint32_t chunk = rem > sizeof(drain) ? (uint32_t)sizeof(drain) : rem;
             if (!cm_tcp_recv_all(sock, drain, chunk)) {
@@ -355,16 +648,36 @@ bool cm_recv_clipboard(cm_socket_t sock, uint32_t len, char **out_text) {
             }
             rem -= chunk;
         }
-        return true;
+        return !enc;
     }
+
     char *buf = (char *)malloc((size_t)len + 1);
     if (!buf) {
         return false;
     }
-    if (!cm_tcp_recv_all(sock, buf, len)) {
-        free(buf);
-        return false;
+
+    if (!enc) {
+        if (!cm_tcp_recv_all(sock, buf, len)) {
+            free(buf);
+            return false;
+        }
+    } else {
+        uint8_t *cipher = (uint8_t *)malloc((size_t)len + CM_MAC_LEN);
+        if (!cipher) {
+            free(buf);
+            return false;
+        }
+        slot_lock_rx(slot);
+        bool ok = cm_tcp_recv_all(sock, cipher, (size_t)len + CM_MAC_LEN) &&
+                  cm_crypto_open(&slot->ctx, cipher, len, cipher + len, (uint8_t *)buf);
+        slot_unlock_rx(slot);
+        free(cipher);
+        if (!ok) {
+            free(buf);
+            return false;
+        }
     }
+
     buf[len] = '\0';
     if (out_text) {
         *out_text = buf;

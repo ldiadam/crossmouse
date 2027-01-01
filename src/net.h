@@ -36,7 +36,8 @@ bool cm_recv_clipboard(cm_socket_t sock, uint32_t len, char **out_text);
 void cm_discover_responder_start(uint16_t port);
 bool cm_discover_master(uint16_t port, char *out_ip, size_t out_ip_len, uint32_t timeout_ms);
 
-bool cm_handshake_server(cm_socket_t sock, const char *secret);
+bool cm_handshake_server(cm_socket_t sock, const char *secret,
+                         char *out_client_name, size_t out_client_name_len);
 bool cm_handshake_client(cm_socket_t sock, const char *secret);
 
 void cm_sleep_ms(uint32_t ms);

@@ -2,13 +2,13 @@ CC := gcc
 VERSION ?= 1.2.3
 CFLAGS := -std=c11 -O2 -Wall -Wextra -Werror -DCM_VERSION_RAW=$(VERSION)
 
-SRCS := src/main.c src/app.c src/net.c
+SRCS := src/main.c src/app.c src/net.c src/crypto.c
 
 ifeq ($(OS),Windows_NT)
     TARGET := crossmouse.exe
     SRCS += src/platform_win.c src/ui_win.c src/service_win.c src/updater_win.c
     RES_OBJ := assets/crossmouse_res.o
-    LDFLAGS := -mwindows -lws2_32 -luser32 -lshell32 -lgdi32 -ladvapi32 -lwtsapi32 -lwinhttp
+    LDFLAGS := -mwindows -lws2_32 -luser32 -lshell32 -lgdi32 -ladvapi32 -lwtsapi32 -lwinhttp -lbcrypt
 else
     UNAME_S := $(shell uname -s)
     TARGET := crossmouse
@@ -17,7 +17,7 @@ else
         CC := clang
         CFLAGS += -fobjc-arc
         SRCS += src/platform_mac.c src/ui_mac.m src/updater_mac.m
-        LDFLAGS := -framework ApplicationServices -framework Cocoa -lpthread
+        LDFLAGS := -framework ApplicationServices -framework Cocoa -framework Security -lpthread
     endif
 endif
 

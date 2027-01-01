@@ -368,23 +368,25 @@ static void *master_accept_thread(void *arg) {
             break;
         }
 
-        if (!cm_handshake_server(client, ctx->cfg->secret)) {
+        char peer_name[64] = { 0 };
+        if (!cm_handshake_server(client, ctx->cfg->secret, peer_name, sizeof(peer_name))) {
             fprintf(stderr, "[master] Handshake rejected from %s\n", peer_ip);
             cm_tcp_close(client);
             continue;
         }
 
-        cm_layout_t layout = pick_layout_for_client(ctx->cfg, peer_ip);
-        int slot = cm_platform_master_add_client(client, peer_ip, &layout);
+        const char *client_id = peer_name[0] ? peer_name : peer_ip;
+        cm_layout_t layout = pick_layout_for_client(ctx->cfg, client_id);
+        int slot = cm_platform_master_add_client(client, client_id, &layout);
         if (slot < 0) {
-            fprintf(stderr, "[master] Max clients (%d) reached; rejecting %s\n",
-                    CM_MAX_CLIENTS, peer_ip);
+            fprintf(stderr, "[master] Max clients (%d) reached; rejecting %s (%s)\n",
+                    CM_MAX_CLIENTS, client_id, peer_ip);
             cm_tcp_close(client);
             continue;
         }
 
-        printf("[master] Client #%d connected (%s) on %s edge\n",
-               slot + 2, peer_ip, edge_to_str(layout.edge));
+        printf("[master] Client #%d connected: %s (%s) on %s edge [AES-256]\n",
+               slot + 2, client_id, peer_ip, edge_to_str(layout.edge));
         fflush(stdout);
     }
     return 0;
@@ -423,9 +425,10 @@ static int run_master(const cm_config_t *cfg) {
 
     if (cfg->test_ping) {
         char peer_ip[64];
+        char peer_name[64] = { 0 };
         cm_socket_t client = cm_tcp_accept(listen_sock, peer_ip, sizeof(peer_ip));
         if (client != CM_INVALID_SOCKET) {
-            if (cm_handshake_server(client, cfg->secret)) {
+            if (cm_handshake_server(client, cfg->secret, peer_name, sizeof(peer_name))) {
                 cm_event_t hb = { .type = CM_EVT_HEARTBEAT, .x = 42, .y = 99 };
                 if (cm_send_event(client, &hb)) {
                     printf("[master] Sent test heartbeat\n");
