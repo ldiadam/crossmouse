@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icon.svg" width="88" height="88" alt="CrossMouse icon">
+  <img src="assets/icon.svg?v=2" width="88" height="88" alt="CrossMouse icon">
 </p>
 
 <h1 align="center">CrossMouse</h1>
@@ -37,7 +37,8 @@
 | **Clipboard Sync** | Plain UTF-8 text syncs automatically whenever your cursor crosses between screens. |
 | **Cross-OS Key Mapping** | Optional **Swap Ctrl ↔ Cmd** and automatic stuck-modifier release on screen switch. |
 | **Low-Latency Wi-Fi QoS** | Sets `TCP_NODELAY` and `IP_TOS` priority so cursor movement stays smooth even under heavy Wi-Fi traffic. |
-| **Auto-Reconnect &amp; Panic Hotkey** | Client reconnects automatically; press `Ctrl + Alt + Shift + Esc` (Win) or `Ctrl + Option + Shift + Esc` (Mac) to force focus back anytime. |
+| **Auto-Update &amp; Changelog** | Checks GitHub Releases automatically (or via **Check for Updates...** in Tray / Menu Bar) with 1-click OTA updates and release notes. |
+| **Sleep / Wake &amp; Panic Hotkey** | Automatically recovers cursor &amp; drops stale sockets after lid sleep or Wi-Fi changes; press `Ctrl + Alt + Shift + Esc` (Win) or `Ctrl + Option + Shift + Esc` (Mac) to force focus back anytime. |
 
 ---
 
